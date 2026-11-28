@@ -1,7 +1,8 @@
 """
-Syncs Sleeper's weekly fantasy projections into weekly_stats.projected_points. Nothing
-else populated projected_points before this module existed, so every VORP score computed
-against this column previously ran against the `0.0` DEFAULT.
+Syncs Sleeper's weekly fantasy projections into weekly_stats.sleeper_projected_points, and
+recomputes projected_points as the ESPN+Sleeper consensus (#462, src/projection_consensus.py).
+Nothing else populated projected_points before this module existed, so every VORP score
+computed against this column previously ran against the `0.0` DEFAULT.
 """
 import argparse
 import logging
@@ -10,6 +11,7 @@ import polars as pl
 import requests
 
 from src.database import get_db_connection
+from src.projection_consensus import recompute_consensus
 from src.services import run_log_service
 
 logger = logging.getLogger("ProjectionsSync")
@@ -70,48 +72,70 @@ def bye_week_player_ids(raw: list) -> set:
 
 
 def build_projection_frame(raw: list) -> pl.DataFrame:
-    """Pure. Shapes the raw Sleeper payload to (player_id, season, week,
-    projected_points), defaulting a missing/null scoring field to 0.0.
+    """Pure. Shapes the raw Sleeper payload to (player_id, season, week, projected_points,
+    sleeper_projected_points). A missing/null scoring field defaults projected_points to 0.0,
+    as before #462, but leaves sleeper_projected_points NULL: Sleeper has no number, and the
+    consensus must not average ESPN's projection with a made-up 0.
 
     Bye-week players get no row, never a 0.0 one, matching sync_kicker_dst: lineup,
     waiver and trade code read a missing row as "on bye", while a 0.0 row looks like a
     startable player with a negative VORP."""
-    schema = {"player_id": pl.Utf8, "season": pl.Int64, "week": pl.Int64, "projected_points": pl.Float64}
+    schema = {
+        "player_id": pl.Utf8, "season": pl.Int64, "week": pl.Int64,
+        "projected_points": pl.Float64, "sleeper_projected_points": pl.Float64,
+    }
     records = []
     for row in raw:
         if _is_bye_row(row):
             continue
-        stats = row.get("stats") or {}
+        points = (row.get("stats") or {}).get(SCORING_FIELD)
         records.append({
             "player_id": row.get("player_id"),
             "season": int(row["season"]) if row.get("season") is not None else None,
             "week": row.get("week"),
-            "projected_points": stats.get(SCORING_FIELD) if stats.get(SCORING_FIELD) is not None else 0.0,
+            "projected_points": points if points is not None else 0.0,
+            "sleeper_projected_points": points,
         })
     return pl.DataFrame(records, schema=schema)
 
 
 def persist_projections(conn, frame: pl.DataFrame, known_player_ids: set) -> int:
     """
-    Upsert that touches only projected_points, so CORE-04's advanced-metric columns are
+    Upsert that touches only the projection columns, so CORE-04's advanced-metric columns are
     never clobbered - the mirror image of metrics_extractor's UPSERT_COLUMNS discipline.
+    projected_points is then recomputed as the ESPN+Sleeper consensus
+    (src/projection_consensus.py), so a row ESPN has already projected keeps its ESPN half.
+
+    A row Sleeper lists without a number gets sleeper_projected_points NULL and exactly its
+    pre-#462 projected_points (0.0). Its ESPN value is cleared too: sync_espn_projections only
+    blends into rows Sleeper projected, and a kept ESPN value would make the row ESPN-only.
     Filtered to player_ids already present in `players` (FK + implicitly excludes K/DEF,
     which sync_players never inserts).
     """
     rows = [
-        (r["player_id"], r["season"], r["week"], r["projected_points"])
+        (r["player_id"], r["season"], r["week"], r["sleeper_projected_points"], r["projected_points"])
         for r in frame.iter_rows(named=True)
         if r["player_id"] in known_player_ids
     ]
     if not rows:
         return 0
     upsert_query = """
-        INSERT INTO weekly_stats (player_id, season, week, projected_points)
-        VALUES (%s, %s, %s, %s)
-        ON CONFLICT (player_id, season, week) DO UPDATE SET projected_points = EXCLUDED.projected_points;
+        INSERT INTO weekly_stats (player_id, season, week, sleeper_projected_points, projected_points)
+        VALUES (%s, %s, %s, %s, %s)
+        ON CONFLICT (player_id, season, week) DO UPDATE SET
+            sleeper_projected_points = EXCLUDED.sleeper_projected_points,
+            espn_projected_points = CASE WHEN EXCLUDED.sleeper_projected_points IS NULL
+                THEN NULL ELSE weekly_stats.espn_projected_points END,
+            projected_points = CASE WHEN EXCLUDED.sleeper_projected_points IS NULL
+                THEN EXCLUDED.projected_points ELSE weekly_stats.projected_points END;
     """
+    player_ids_by_week = {}
+    for player_id, season, week, _, _ in rows:
+        player_ids_by_week.setdefault((season, week), []).append(player_id)
     with conn.cursor() as cursor:
         cursor.executemany(upsert_query, rows)
+        for (season, week), player_ids in player_ids_by_week.items():
+            recompute_consensus(cursor, season, week, player_ids)
     return len(rows)
 
 
@@ -148,7 +172,7 @@ def sync_projections(season: int, week: int) -> int:
     if removed:
         logger.info(f"Removed {removed} stale projection row(s) for players on bye in week {week}.")
 
-    logger.info(f"Persisted {written} projected_points row(s) for {season} week {week}.")
+    logger.info(f"Persisted {written} Sleeper projection row(s) for {season} week {week}.")
     return written
 
 

@@ -50,7 +50,9 @@ def test_persist_projections_filters_unknown_player_ids():
     assert rows[0][0] == "4046"
 
 
-def test_persist_projections_set_clause_touches_only_projected_points():
+def test_persist_projections_writes_only_the_sleeper_source_on_conflict():
+    """An existing row keeps its ESPN half and every other column; the consensus is
+    recomputed afterwards rather than overwritten with Sleeper's value."""
     frame = sp.build_projection_frame([_proj_row()])
     mock_conn = MagicMock()
     mock_cursor = MagicMock()
@@ -59,9 +61,26 @@ def test_persist_projections_set_clause_touches_only_projected_points():
     sp.persist_projections(mock_conn, frame, known_player_ids={"4046"})
 
     query = mock_cursor.executemany.call_args.args[0]
-    assert "SET projected_points = EXCLUDED.projected_points" in query
+    set_clause = " ".join(query.split("DO UPDATE SET", 1)[1].split())
+    assert set_clause.startswith("sleeper_projected_points = EXCLUDED.sleeper_projected_points,")
+    # ESPN's half and projected_points change only when Sleeper has no number (see below).
+    assert "ELSE weekly_stats.espn_projected_points END" in set_clause
+    assert "ELSE weekly_stats.projected_points END" in set_clause
     assert "vorp_score" not in query
     assert "actual_points" not in query
+    assert mock_cursor.executemany.call_args.args[1] == [("4046", 2024, 1, 16.31, 16.31)]
+
+
+def test_persist_projections_recomputes_the_consensus_for_written_rows():
+    frame = sp.build_projection_frame([_proj_row(player_id="4046"), _proj_row(player_id="6794")])
+    mock_conn = MagicMock()
+    mock_cursor = MagicMock()
+    mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+
+    with patch("src.ingestion.sync_projections.recompute_consensus") as recompute:
+        sp.persist_projections(mock_conn, frame, known_player_ids={"4046", "6794"})
+
+    recompute.assert_called_once_with(mock_cursor, 2024, 1, ["4046", "6794"])
 
 
 def test_fetch_projections_retries_then_raises_after_exhausting_attempts():
@@ -138,3 +157,23 @@ def test_delete_bye_week_projections_skips_the_query_with_no_byes():
 
     assert sp.delete_bye_week_projections(mock_conn, 2026, 7, set()) == 0
     mock_conn.cursor.assert_not_called()
+
+
+def test_a_missing_sleeper_number_is_stored_as_null_not_zero():
+    """A Sleeper row without a number keeps projected_points at the pre-#462 0.0, but the
+    Sleeper source is NULL, so the consensus never averages ESPN with a made-up 0."""
+    frame = sp.build_projection_frame([_proj_row(pts_ppr=None)])
+    row = frame.row(0, named=True)
+    assert row["projected_points"] == 0.0
+    assert row["sleeper_projected_points"] is None
+
+    mock_conn = MagicMock()
+    mock_cursor = MagicMock()
+    mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+    sp.persist_projections(mock_conn, frame, known_player_ids={"4046"})
+
+    query, rows = mock_cursor.executemany.call_args.args
+    assert rows == [("4046", 2024, 1, None, 0.0)]
+    set_clause = " ".join(query.split("DO UPDATE SET", 1)[1].split())
+    assert "espn_projected_points = CASE WHEN EXCLUDED.sleeper_projected_points IS NULL THEN NULL" in set_clause
+    assert "projected_points = CASE WHEN EXCLUDED.sleeper_projected_points IS NULL THEN EXCLUDED.projected_points" in set_clause
