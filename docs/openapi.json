@@ -9191,7 +9191,7 @@
         "type": "object"
       },
       "SuggestedSwap": {
-        "description": "The solver's lineup hint on the line of the starter it would bench.\n\n`bench_for` is the added player's name, `add_player_id` his ESPN id, `slot` the ESPN slot\nhe ends in, and `moves` the displaced starters (empty for a plain swap). A chain swap is\napplied by benching this line's player, starting the add in `slot`, and re-slotting each\nmove. `slot` is null only for a hint built before the field existed.",
+        "description": "The solver's lineup hint on the line of the starter it would bench.\n\n`bench_for` is the added player's name, `add_player_id` his ESPN id, `slot` the trigger slot\nhe ends in, and `moves` the displaced starters (empty for a plain swap). A chain swap is\napplied by benching this line's player, starting the add in `slot`, and re-slotting each\nmove. `slot`, `from_slot` and `to_slot` are trigger slot names (RB, WR, TE, FLEX via\n`worker_slot`), not the roster line's names (the flex slot is `RB/WR/TE` there). `slot` is\nnull only for a hint built before the field existed.",
         "properties": {
           "add_player_id": {
             "anyOf": [
@@ -9225,6 +9225,7 @@
                 "type": "null"
               }
             ],
+            "description": "Trigger slot name (RB, WR, TE, FLEX, ... via lineup_solver.worker_slot), the names /v1/trigger/lineup takes. Not the roster line's slot name, where the flex slot is RB/WR/TE.",
             "title": "Slot"
           }
         },
@@ -9235,9 +9236,10 @@
         "type": "object"
       },
       "SuggestedSwapMove": {
-        "description": "A starter who must change slots so the swap's add fits. ESPN ids and ESPN slot names.",
+        "description": "A starter who must change slots so the swap's add fits. `player_id` is ESPN's id.",
         "properties": {
           "from_slot": {
+            "description": "Trigger slot name (RB, WR, TE, FLEX, ... via lineup_solver.worker_slot), the names /v1/trigger/lineup takes. Not the roster line's slot name, where the flex slot is RB/WR/TE.",
             "title": "From Slot",
             "type": "string"
           },
@@ -9250,6 +9252,7 @@
             "type": "string"
           },
           "to_slot": {
+            "description": "Trigger slot name (RB, WR, TE, FLEX, ... via lineup_solver.worker_slot), the names /v1/trigger/lineup takes. Not the roster line's slot name, where the flex slot is RB/WR/TE.",
             "title": "To Slot",
             "type": "string"
           }
