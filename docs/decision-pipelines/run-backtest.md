@@ -6,6 +6,8 @@ sidebar_position: 12
 
 Run a standalone replay against a development database to compare historical decision results. Read [Backtesting](backtesting.md) before interpreting its scores.
 
+Backtests run only by hand. Nothing schedules them, because each run wipes `backtest_<season>` and must not overlap live API requests.
+
 :::warning[Prerequisites]
 Install the repo's dependencies and configure `DB_HOST`, `DB_NAME`, `DB_USER` and `DB_PASSWORD` for a reachable development PostgreSQL database with schema creation privileges. Each run wipes `backtest_<season>`; run in a standalone process because its temporary connection-pool swap must not overlap API requests or another replay.
 :::

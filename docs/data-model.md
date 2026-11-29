@@ -229,7 +229,7 @@ erDiagram
 | `raw_signals` | News and rumor items, deduplicated on `(source, source_item_id)`. `source` is `rotowire_rss`, `reddit_fantasyfootball`, `espn_news` or `bluesky`. `headline` (ESPN only) and `author` (ESPN and Bluesky) are null on RotoWire, Reddit and older rows. The rumor digest reads only `rotowire_rss` and `reddit_fantasyfootball`. `GET /v1/news` reads it through the `(player_id, published_at DESC)` index. Reddit's score isn't stored. | `sync_rumors` |
 | `rumor_signals` | The LLM's verdict per player and run. The latest row per player is the current signal. | Worker's rumor digest bot. |
 | `llm_call_metrics` | One row per provider attempt, including failed fallbacks. | Core `llm_client`, and the worker's `llm_client.js`. |
-| `backtest_results` | One row per backtest run, with a `summary_json` blob. | `src/backtesting/report.py` |
+| `backtest_results` | One row per backtest run, with a `summary_json` blob. Rows come only from a manual run of `python -m src.backtesting.season_replay --season N` or `src/backtesting/market_weight_sweep.py`. Nothing schedules a backtest, so an empty table in production is expected. See [Run a backtest](./decision-pipelines/run-backtest.md). | `src/backtesting/report.py` |
 
 ### Score history
 
