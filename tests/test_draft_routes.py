@@ -215,21 +215,72 @@ def test_clear_league_draft_state_deletes_board_and_pause_flags():
     # listener, so a pick published in that window would be lost.
 
 
+def _season_cursor(row):
+    cursor = MagicMock()
+    cursor.fetchone.return_value = row
+    ctx = MagicMock()
+    ctx.__enter__.return_value = cursor
+    return MagicMock(return_value=ctx)
+
+
 def test_clear_league_draft_state_drops_the_pick_ledger_and_stream_only_when_asked():
-    """The connector seeds its ledger from draft:{league}:picks and the listener replays the
-    Stream from id 0, so a re-used league id would resurrect the old run's picks."""
+    """The connector seeds its ledger from draft:{league}:{season}:picks and the listener replays
+    the Stream from id 0, so a re-used league id would resurrect the old run's picks."""
     from src.api.draft import _clear_league_draft_state
 
     mock_redis = MagicMock()
     mock_redis.scan_iter.return_value = iter([])
 
-    with patch("src.api.draft._redis_client", return_value=mock_redis):
+    with patch("src.api.draft._redis_client", return_value=mock_redis), \
+         patch("src.api.draft.get_db_cursor", _season_cursor((2026,))):
         _clear_league_draft_state("L1", include_pick_stream=True)
 
     assert mock_redis.delete.call_args.args == (
         "draft:L1:board", "draft:L1:suggested", "draft:L1:selecting", "draft:L1:autodraft",
-        "draft:L1:picks", "draft:L1:health", "draft_picks:L1",
+        "draft:L1:health", "draft:L1:2026:picks", "draft_picks:L1:2026",
     )
+
+
+def test_clear_league_draft_state_skips_scoped_keys_without_a_draft_config_row():
+    from src.api.draft import _clear_league_draft_state
+
+    mock_redis = MagicMock()
+    mock_redis.scan_iter.return_value = iter([])
+
+    with patch("src.api.draft._redis_client", return_value=mock_redis), \
+         patch("src.api.draft.get_db_cursor", _season_cursor(None)):
+        _clear_league_draft_state("L1", include_pick_stream=True)
+
+    keys = mock_redis.delete.call_args.args
+    assert "draft:L1:health" in keys
+    assert not any("picks" in k for k in keys)
+
+
+def test_clear_league_draft_state_fails_closed_without_a_season_when_raise_on_error():
+    from src.api.draft import _clear_league_draft_state
+
+    mock_redis = MagicMock()
+    mock_redis.scan_iter.return_value = iter([])
+
+    for cursor_factory in (_season_cursor(None), MagicMock(side_effect=RuntimeError("db down"))):
+        with patch("src.api.draft._redis_client", return_value=mock_redis), \
+             patch("src.api.draft.get_db_cursor", cursor_factory):
+            with pytest.raises(RuntimeError):
+                _clear_league_draft_state("L1", include_pick_stream=True, raise_on_error=True)
+    mock_redis.delete.assert_not_called()
+
+
+def test_clear_league_draft_state_skips_scoped_keys_when_season_lookup_fails_open():
+    from src.api.draft import _clear_league_draft_state
+
+    mock_redis = MagicMock()
+    mock_redis.scan_iter.return_value = iter([])
+
+    with patch("src.api.draft._redis_client", return_value=mock_redis), \
+         patch("src.api.draft.get_db_cursor", MagicMock(side_effect=RuntimeError("db down"))):
+        _clear_league_draft_state("L1", include_pick_stream=True)
+
+    assert not any("picks" in k for k in mock_redis.delete.call_args.args)
 
 
 def test_clear_league_draft_state_fails_soft_when_redis_is_unreachable():

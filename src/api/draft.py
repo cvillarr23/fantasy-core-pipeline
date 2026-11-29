@@ -271,6 +271,16 @@ def _redis_glob_escape(value: str) -> str:
     return re.sub(r"([\\*?\[\]^-])", r"\\\1", value)
 
 
+def _draft_config_season(league_id: str) -> Optional[int]:
+    """The season of this league's draft_config row (one current-season row per league), or
+    None when there is no row. The connector keys its pick ledger and Stream by
+    (league, season) since ESPN reuses a league id every year; DB errors propagate."""
+    with get_db_cursor() as cursor:
+        cursor.execute("SELECT season FROM draft_config WHERE league_id = %s;", (league_id,))
+        row = cursor.fetchone()
+    return row[0] if row else None
+
+
 def _clear_league_draft_state(league_id: str, include_pick_stream: bool = False, raise_on_error: bool = False) -> int:
     """Deletes a league's recommendation board and pause flags - the same Redis state /stop
     clears, minus /stop's insistence that failure is fatal.
@@ -293,12 +303,16 @@ def _clear_league_draft_state(league_id: str, include_pick_stream: bool = False,
     pick Stream itself. Those are only safe to remove once the run is definitively over: the
     room connector starts BEFORE the listener does, so a pick published in that window would be
     lost if startup cleared the Stream. Teardown has no such race, and clearing there matters -
-    the connector seeds its ledger from draft:{league}:picks and the listener replays the
-    Stream backlog from id 0, so re-using a league id would otherwise resurrect the old run's
-    picks and suppress the new ones as duplicates.
+    the connector seeds its ledger from draft:{league}:{season}:picks and the listener replays
+    the Stream backlog from id 0, so re-using a league id would otherwise resurrect the old
+    run's picks and suppress the new ones as duplicates. Both keys are season-scoped
+    (draft:{league}:{season}:picks, draft_picks:{league}:{season}), matching the worker; the
+    season comes from the league's draft_config row, while draft:{league}:health stays unscoped.
+    With no draft_config row (or an unreadable one) the season is unknown, so the two scoped
+    keys are skipped with a warning, or the call raises under raise_on_error.
 
     raise_on_error flips that tolerance for the one caller that cannot afford it: ?force=true
-    goes on to start a NEW connector, which seeds its ledger from draft:{league}:picks. Swallowing
+    goes on to start a NEW connector, which seeds its ledger from draft:{league}:{season}:picks. Swallowing
     a failed delete there means the replacement silently inherits the previous run's picks and
     drops the real ones as duplicates - the precise failure this cleanup exists to prevent, so
     force fails closed where the cleanup paths fail open.
@@ -313,7 +327,22 @@ def _clear_league_draft_state(league_id: str, include_pick_stream: bool = False,
         ]
         keys.extend(r_client.scan_iter(match=f"draft:{_redis_glob_escape(league_id)}:pause:*"))
         if include_pick_stream:
-            keys.extend([f"draft:{league_id}:picks", f"draft:{league_id}:health", f"draft_picks:{league_id}"])
+            keys.append(f"draft:{league_id}:health")
+            try:
+                season = _draft_config_season(league_id)
+            except Exception as e:
+                if raise_on_error:
+                    raise RuntimeError(f"could not read draft_config season for league {league_id}: {e}") from e
+                season = None
+            if season is None:
+                if raise_on_error:
+                    raise RuntimeError(f"no draft_config season for league {league_id}; cannot locate its pick keys")
+                logger.warning(
+                    f"No draft_config season for league {league_id}; leaving its season-scoped pick "
+                    "ledger and Stream in place."
+                )
+            else:
+                keys.extend([f"draft:{league_id}:{season}:picks", f"draft_picks:{league_id}:{season}"])
         cleared = r_client.delete(*keys) if keys else 0
         if cleared:
             logger.info(f"Cleared {cleared} stale Redis draft key(s) for league {league_id}.")
@@ -1344,7 +1373,7 @@ def stop_draft(league_id: str, confirm_publisher_stopped: bool = False):
     listener could otherwise recreate the recommendation board or publish a target after this
     endpoint has already reported "stopped". The listener goes first, then the connector.
 
-    draft:{league}:picks/health and draft_picks:{league} are only cleared automatically when this
+    draft:{league}:{season}:picks/health and draft_picks:{league}:{season} are only cleared automatically when this
     call itself found the connector run and confirmed its pod is gone. A connector started
     out-of-band (a manual `kubectl apply`) is invisible here, and clearing those keys while it
     might still run risks losing a live pick or letting it recreate them right after.
@@ -1721,7 +1750,7 @@ def _force_teardown_for_start() -> None:
 
     Teardown reports success as long as the listener was retired, even when the connector
     outlived its wait. Starting a replacement then would leave two connectors publishing into
-    draft_picks:{league} at once - precisely the overlap this guard exists to prevent."""
+    draft_picks:{league}:{season} at once - precisely the overlap this guard exists to prevent."""
     try:
         teardown = _teardown_practice_run(strict_cleanup=True)
     except HTTPException:

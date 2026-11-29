@@ -2779,6 +2779,19 @@ def test_run_draft_listener_sets_socket_timeout_above_the_block_duration():
     assert kwargs["socket_timeout"] * 1000 > dm.XREADGROUP_BLOCK_MS
 
 
+def test_run_draft_listener_reads_the_season_scoped_stream():
+    """Must match fantasy-browser-worker's draft_picks:{leagueId}:{seasonId}."""
+    mock_client = MagicMock()
+    mock_client.xreadgroup.side_effect = RuntimeError("stop")
+
+    with patch("src.optimization.draft_matrix.redis.Redis", return_value=mock_client):
+        with pytest.raises(RuntimeError):
+            dm.run_draft_listener(league_id="L1", team_id="7", season=2026, week=1, delay_seconds=1)
+
+    assert mock_client.xgroup_create.call_args.args[0] == "draft_picks:L1:2026"
+    assert mock_client.xreadgroup.call_args.args[2] == {"draft_picks:L1:2026": "0"}
+
+
 def test_run_draft_listener_retries_transient_redis_errors_instead_of_dying():
     """Regression test for #87 review: the generated Job sets backoff_limit=0 and
     restart_policy="Never" (src/api/draft.py), so nothing outside this process will ever

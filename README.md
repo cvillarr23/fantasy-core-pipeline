@@ -29,7 +29,7 @@ flowchart TD
     VM -->|"weekly_stats.vorp_score"| LS["CORE-06: lineup_solver<br/>(weekly ILP)"]
     VM -.->|"scarcity fns reused directly,<br/>re-run per pick"| DM["CORE-08: draft_matrix<br/>(live draft-day ILP)"]
 
-    RW["fantasy-browser-worker<br/>draft_picks:{leagueId} Redis Stream"] -->|XREADGROUP| DM
+    RW["fantasy-browser-worker<br/>draft_picks:{leagueId}:{seasonId} Redis Stream"] -->|XREADGROUP| DM
 
     LS -->|"POST /v1/trigger/lineup"| API[FastAPI Control Plane]
     DM -->|"POST /v1/trigger/draft-pick"| API
@@ -55,7 +55,7 @@ sequenceDiagram
     participant API as FastAPI
     participant MQ as RabbitMQ
 
-    Worker->>Redis: XADD draft_picks:{leagueId}
+    Worker->>Redis: XADD draft_picks:{leagueId}:{seasonId}
     DM->>Redis: XREADGROUP (consumer group)
     DM->>DB: persist_draft_pick (ON CONFLICT DO NOTHING)
     DM->>DB: load undrafted pool
