@@ -271,16 +271,6 @@ def _redis_glob_escape(value: str) -> str:
     return re.sub(r"([\\*?\[\]^-])", r"\\\1", value)
 
 
-def _draft_config_season(league_id: str) -> Optional[int]:
-    """The season of this league's draft_config row (one current-season row per league), or
-    None when there is no row. The connector keys its pick ledger and Stream by
-    (league, season) since ESPN reuses a league id every year; DB errors propagate."""
-    with get_db_cursor() as cursor:
-        cursor.execute("SELECT season FROM draft_config WHERE league_id = %s;", (league_id,))
-        row = cursor.fetchone()
-    return row[0] if row else None
-
-
 def _clear_league_draft_state(league_id: str, include_pick_stream: bool = False, raise_on_error: bool = False) -> int:
     """Deletes a league's recommendation board and pause flags - the same Redis state /stop
     clears, minus /stop's insistence that failure is fatal.
@@ -306,10 +296,10 @@ def _clear_league_draft_state(league_id: str, include_pick_stream: bool = False,
     the connector seeds its ledger from draft:{league}:{season}:picks and the listener replays
     the Stream backlog from id 0, so re-using a league id would otherwise resurrect the old
     run's picks and suppress the new ones as duplicates. Both keys are season-scoped
-    (draft:{league}:{season}:picks, draft_picks:{league}:{season}), matching the worker; the
-    season comes from the league's draft_config row, while draft:{league}:health stays unscoped.
-    With no draft_config row (or an unreadable one) the season is unknown, so the two scoped
-    keys are skipped with a warning, or the call raises under raise_on_error.
+    (draft:{league}:{season}:picks, draft_picks:{league}:{season}), matching the worker, and are
+    found by SCAN across every season of the league, since no draft_config row need exist
+    (practice rooms) and a previous season's ledger is exactly what must not be seeded from.
+    draft:{league}:health stays unscoped. Postgres draft_picks keeps the durable history.
 
     raise_on_error flips that tolerance for the one caller that cannot afford it: ?force=true
     goes on to start a NEW connector, which seeds its ledger from draft:{league}:{season}:picks. Swallowing
@@ -328,21 +318,13 @@ def _clear_league_draft_state(league_id: str, include_pick_stream: bool = False,
         keys.extend(r_client.scan_iter(match=f"draft:{_redis_glob_escape(league_id)}:pause:*"))
         if include_pick_stream:
             keys.append(f"draft:{league_id}:health")
-            try:
-                season = _draft_config_season(league_id)
-            except Exception as e:
-                if raise_on_error:
-                    raise RuntimeError(f"could not read draft_config season for league {league_id}: {e}") from e
-                season = None
-            if season is None:
-                if raise_on_error:
-                    raise RuntimeError(f"no draft_config season for league {league_id}; cannot locate its pick keys")
-                logger.warning(
-                    f"No draft_config season for league {league_id}; leaving its season-scoped pick "
-                    "ledger and Stream in place."
-                )
-            else:
-                keys.extend([f"draft:{league_id}:{season}:picks", f"draft_picks:{league_id}:{season}"])
+            # Every season's ledger and Stream, not just the current one: ESPN reuses a league id
+            # each year and a practice room has no draft_config row (the connector takes its
+            # season from the room), so the season isn't known here. The glob can't reach
+            # :pause: or :health keys, which don't end in :picks.
+            esc = _redis_glob_escape(league_id)
+            keys.extend(r_client.scan_iter(match=f"draft:{esc}:*:picks"))
+            keys.extend(r_client.scan_iter(match=f"draft_picks:{esc}:*"))
         cleared = r_client.delete(*keys) if keys else 0
         if cleared:
             logger.info(f"Cleared {cleared} stale Redis draft key(s) for league {league_id}.")
