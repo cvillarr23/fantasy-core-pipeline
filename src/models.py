@@ -260,7 +260,7 @@ ALTER TABLE execution_log ADD COLUMN IF NOT EXISTS dry_run BOOLEAN;
 """
 
 # One row per live draft pick (CORE-08), sourced from fantasy-browser-worker's
-# draft_picks:{leagueId} Redis Stream. Durable local mirror of draft state so the
+# draft_picks:{leagueId}:{seasonId} Redis Stream. Durable local mirror of draft state so the
 # real-time listener can resume the undrafted pool after a restart mid-draft instead of
 # replaying the entire Stream from scratch or, worse, guessing.
 CREATE_DRAFT_PICKS_TABLE = """

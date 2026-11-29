@@ -293,12 +293,16 @@ def _clear_league_draft_state(league_id: str, include_pick_stream: bool = False,
     pick Stream itself. Those are only safe to remove once the run is definitively over: the
     room connector starts BEFORE the listener does, so a pick published in that window would be
     lost if startup cleared the Stream. Teardown has no such race, and clearing there matters -
-    the connector seeds its ledger from draft:{league}:picks and the listener replays the
-    Stream backlog from id 0, so re-using a league id would otherwise resurrect the old run's
-    picks and suppress the new ones as duplicates.
+    the connector seeds its ledger from draft:{league}:{season}:picks and the listener replays
+    the Stream backlog from id 0, so re-using a league id would otherwise resurrect the old
+    run's picks and suppress the new ones as duplicates. Both keys are season-scoped
+    (draft:{league}:{season}:picks, draft_picks:{league}:{season}), matching the worker, and are
+    found by SCAN across every season of the league, since no draft_config row need exist
+    (practice rooms) and a previous season's ledger is exactly what must not be seeded from.
+    draft:{league}:health stays unscoped. Postgres draft_picks keeps the durable history.
 
     raise_on_error flips that tolerance for the one caller that cannot afford it: ?force=true
-    goes on to start a NEW connector, which seeds its ledger from draft:{league}:picks. Swallowing
+    goes on to start a NEW connector, which seeds its ledger from draft:{league}:{season}:picks. Swallowing
     a failed delete there means the replacement silently inherits the previous run's picks and
     drops the real ones as duplicates - the precise failure this cleanup exists to prevent, so
     force fails closed where the cleanup paths fail open.
@@ -313,7 +317,14 @@ def _clear_league_draft_state(league_id: str, include_pick_stream: bool = False,
         ]
         keys.extend(r_client.scan_iter(match=f"draft:{_redis_glob_escape(league_id)}:pause:*"))
         if include_pick_stream:
-            keys.extend([f"draft:{league_id}:picks", f"draft:{league_id}:health", f"draft_picks:{league_id}"])
+            keys.append(f"draft:{league_id}:health")
+            # Every season's ledger and Stream, not just the current one: ESPN reuses a league id
+            # each year and a practice room has no draft_config row (the connector takes its
+            # season from the room), so the season isn't known here. The glob can't reach
+            # :pause: or :health keys, which don't end in :picks.
+            esc = _redis_glob_escape(league_id)
+            keys.extend(r_client.scan_iter(match=f"draft:{esc}:*:picks"))
+            keys.extend(r_client.scan_iter(match=f"draft_picks:{esc}:*"))
         cleared = r_client.delete(*keys) if keys else 0
         if cleared:
             logger.info(f"Cleared {cleared} stale Redis draft key(s) for league {league_id}.")
@@ -1344,7 +1355,7 @@ def stop_draft(league_id: str, confirm_publisher_stopped: bool = False):
     listener could otherwise recreate the recommendation board or publish a target after this
     endpoint has already reported "stopped". The listener goes first, then the connector.
 
-    draft:{league}:picks/health and draft_picks:{league} are only cleared automatically when this
+    draft:{league}:{season}:picks/health and draft_picks:{league}:{season} are only cleared automatically when this
     call itself found the connector run and confirmed its pod is gone. A connector started
     out-of-band (a manual `kubectl apply`) is invisible here, and clearing those keys while it
     might still run risks losing a live pick or letting it recreate them right after.
@@ -1721,7 +1732,7 @@ def _force_teardown_for_start() -> None:
 
     Teardown reports success as long as the listener was retired, even when the connector
     outlived its wait. Starting a replacement then would leave two connectors publishing into
-    draft_picks:{league} at once - precisely the overlap this guard exists to prevent."""
+    draft_picks:{league}:{season} at once - precisely the overlap this guard exists to prevent."""
     try:
         teardown = _teardown_practice_run(strict_cleanup=True)
     except HTTPException:

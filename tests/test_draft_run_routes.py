@@ -454,6 +454,18 @@ def test_stop_is_500_when_redis_cannot_be_cleared(client, runs):
 # ---------------------------------------------------------------------------
 # POST/GET/DELETE /v1/draft/practice/sync-job
 # ---------------------------------------------------------------------------
+def test_practice_start_without_a_draft_config_row_clears_and_starts(client, runs, lock_redis):
+    """The connector takes its season from the room, so a fresh practice league has no
+    draft_config row; the real cleanup must scan for the pick keys rather than look it up."""
+    lock_redis.scan_iter.return_value = iter(["draft:555:2025:picks", "draft_picks:555:2025"])
+    with patch("src.api.draft.get_db_cursor", side_effect=AssertionError("must not read draft_config")):
+        response = client.post("/v1/draft/practice/sync-job", json={"room_url": ROOM_URL})
+
+    assert response.status_code == 202
+    assert runs.started == [(service.PRACTICE_CONNECTOR_JOB, {"room_url": ROOM_URL, "league_id": "555"})]
+    assert lock_redis.delete.called
+
+
 def test_practice_start_requests_the_connector_and_clears_the_room_league(client, runs, cleared, lock_redis):
     response = client.post("/v1/draft/practice/sync-job", json={"room_url": ROOM_URL})
 

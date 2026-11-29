@@ -1,7 +1,7 @@
 """
 Live draft-day board matrix & roster constraint solver (CORE-08).
 
-Pipeline: consume a pick event from fantasy-browser-worker's `draft_picks:{leagueId}`
+Pipeline: consume a pick event from fantasy-browser-worker's `draft_picks:{leagueId}:{seasonId}`
 Redis Stream -> persist it -> shrink the undrafted pool -> recompute scarcity-adjusted
 VORP over what's left (reusing CORE-05's vorp_matrix functions verbatim - this is exactly
 its pre-draft/no-rosters-yet branch, just re-run after every pick instead of once) -> solve
@@ -1835,7 +1835,7 @@ def _process_entries(r_client, stream_key: str, league_id: str, season: int, wee
 
 def run_draft_listener(league_id: str, team_id: str, season: int, week: int, delay_seconds: Optional[int] = None) -> None:
     """Long-running entrypoint: consumes fantasy-browser-worker's
-    draft_picks:{leagueId} Redis Stream via a consumer group so a restart resumes from the
+    draft_picks:{leagueId}:{seasonId} Redis Stream via a consumer group so a restart resumes from the
     last acked pick instead of silently missing one."""
     if delay_seconds is None:
         delay_seconds = int(os.getenv("AUTO_DRAFT_DELAY_SECONDS", str(DEFAULT_AUTO_DRAFT_DELAY_SECONDS)))
@@ -1853,7 +1853,7 @@ def run_draft_listener(league_id: str, team_id: str, season: int, week: int, del
             )
             r_client.ping()
 
-            stream_key = f"draft_picks:{league_id}"
+            stream_key = f"draft_picks:{league_id}:{season}"
             consumer_name = f"draft-matrix-{team_id}"
             try:
                 r_client.xgroup_create(stream_key, CONSUMER_GROUP, id="0", mkstream=True)

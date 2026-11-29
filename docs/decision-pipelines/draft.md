@@ -23,7 +23,7 @@ flowchart LR
 
 | Input | Rule |
 | --- | --- |
-| Pick events | Redis `draft_picks:{leagueId}` consumer group |
+| Pick events | Redis `draft_picks:{leagueId}:{seasonId}` consumer group |
 | Identity | Resolve ESPN IDs through the player crosswalk; persist picks |
 | Pool | Requested season/week projections, week 1 by default |
 | Exclusion | Already in `draft_picks`; not post-draft roster ownership |
