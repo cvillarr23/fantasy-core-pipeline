@@ -8837,7 +8837,7 @@
         "type": "object"
       },
       "ScoringRule": {
-        "description": "One league rule: `points_per` points per unit of the stat, or, for a range stat like\n\"7–13 points allowed\", once when it happens.",
+        "description": "One league rule: `points_per` points per unit of the stat, or, for a range stat like\n\"7\u201313 points allowed\", once when it happens.",
         "properties": {
           "category": {
             "title": "Category",
