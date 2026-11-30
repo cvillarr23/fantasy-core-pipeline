@@ -34,6 +34,29 @@ def test_get_matchup_success(client):
     assert body["opponent"]["team"]["name"] == "Their Team"
 
 
+def test_get_matchup_without_team_id_asks_for_our_team(client):
+    with patch("src.api.matchup.get_current_team_matchup", return_value=FAKE_MATCHUP) as service:
+        response = client.get("/v1/matchup?season=2026&week=2")
+
+    assert response.status_code == 200
+    service.assert_called_once_with(2026, 2, None)
+
+
+def test_get_matchup_passes_team_id_through(client):
+    with patch("src.api.matchup.get_current_team_matchup", return_value=FAKE_MATCHUP) as service:
+        response = client.get("/v1/matchup?season=2026&week=2&team_id=9")
+
+    assert response.status_code == 200
+    service.assert_called_once_with(2026, 2, "9")
+
+
+def test_get_matchup_unknown_team_id_returns_404(client):
+    with patch("src.api.matchup.get_current_team_matchup", side_effect=NoMatchupFoundError("No matchup found for team 99")):
+        response = client.get("/v1/matchup?season=2026&week=2&team_id=99")
+
+    assert response.status_code == 404
+
+
 def test_get_matchup_no_matchup_returns_404(client):
     with patch("src.api.matchup.get_current_team_matchup", side_effect=NoMatchupFoundError("bye week")):
         response = client.get("/v1/matchup?season=2026&week=2")

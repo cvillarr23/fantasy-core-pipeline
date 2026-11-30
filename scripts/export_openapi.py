@@ -129,7 +129,7 @@ DESCRIPTIONS = {
     "GET /v1/league/current-week": "Show the current NFL week.",
     "GET /v1/league/standings": "Show league standings.",
     "GET /v1/league/player-leaders": "Show top scorers.",
-    "GET /v1/matchup": "Show our matchup for a season and week.",
+    "GET /v1/matchup": "Show our matchup, or any team's with `team_id`, for a season and week.",
     "GET /v1/matchup/feed": "List live plays and news for both sides' players, newest first.",
     "GET /v1/matchup/games/{event_id}": "Show one NFL game's fantasy split, players with scoring breakdowns, and plays.",
     "GET /v1/matchup/roster": "Show a matchup roster with swap and IR suggestions.",
