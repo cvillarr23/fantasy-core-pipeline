@@ -67,6 +67,9 @@ def get_free_agents(
 
 
 class WaiverPlayerSummary(BaseModel):
+    # Core's own players.player_id, a separate id space from espn_id (they overlap): never one
+    # for the other.
+    core_player_id: Optional[str] = None
     espn_id: Optional[str] = None
     name: str
     position: Optional[str] = None
@@ -76,6 +79,11 @@ class WaiverPlayerSummary(BaseModel):
     net_vorp: float
     bye_week: Optional[int] = None
     espn: Optional[EspnOwnership] = None
+    # ESPN+Sleeper consensus for the viewed week; null with no stored source.
+    projected_points: Optional[float] = None
+    # Rank by that consensus among all players at the position that week (1 = best, ties share).
+    # `espn.pos_rank` is ESPN's own rank and is unchanged.
+    consensus_pos_rank: Optional[int] = None
 
 
 class WaiverLineupGain(BaseModel):

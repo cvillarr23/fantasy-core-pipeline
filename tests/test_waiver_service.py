@@ -6,10 +6,19 @@ import pytest
 from src.services import waiver_service
 
 
+_REAL_LOAD_CONSENSUS = waiver_service._load_consensus_by_player_id
+
+
 @pytest.fixture(autouse=True)
 def _no_espn_ownership(monkeypatch):
     """These tests feed the cursor fixed display rows; the ownership loader gets its own tests."""
     monkeypatch.setattr(waiver_service, "load_espn_ownership", lambda *a, **k: {})
+
+
+@pytest.fixture(autouse=True)
+def _no_consensus(monkeypatch):
+    """Same for the consensus/rank query; tests of it put the real loader back."""
+    monkeypatch.setattr(waiver_service, "_load_consensus_by_player_id", lambda *a, **k: {})
 
 
 @contextmanager
@@ -71,6 +80,9 @@ def test_compute_waiver_recommendations_sorted_by_vorp_delta_desc(monkeypatch):
     assert positions == ["WR", "RB"]
     assert result["recommendations"][0]["vorp_delta"] == 8.0
     assert result["recommendations"][0]["free_agent"] == {
+        "core_player_id": "wr_fa",
+        "projected_points": None,
+        "consensus_pos_rank": None,
         "espn_id": "201",
         "name": "FA WR",
         "position": "WR",
@@ -97,14 +109,80 @@ def test_display_attaches_espn_ownership_for_one_batched_lookup(monkeypatch):
 
     monkeypatch.setattr(waiver_service, "load_espn_ownership", fake_loader)
     cursor = MagicMock()
-    cursor.fetchall.return_value = [
-        ("jax_dst", "JAX", "Jacksonville Jaguars", "D/ST", "JAX", None),
-        ("godwin", "3116165", "Chris Godwin", "WR", "TB", None),
+    cursor.fetchall.side_effect = [
+        [
+            ("jax_dst", "JAX", "Jacksonville Jaguars", "D/ST", "JAX", None),
+            ("godwin", "3116165", "Chris Godwin", "WR", "TB", None),
+        ],
+        [],
     ]
     display = waiver_service._load_player_display(cursor, {"jax_dst", "godwin"}, None, 2026, 3)
     assert calls == [(["godwin", "jax_dst"], 2026, 3)]
     assert display["godwin"]["espn"].percent_bench == 18.0
     assert display["jax_dst"]["espn"] is None
+
+
+def _display_cursor(players, consensus):
+    cursor = MagicMock()
+    cursor.fetchall.side_effect = [players, consensus]
+    return cursor
+
+
+def test_display_serves_consensus_rank_and_core_id(monkeypatch):
+    monkeypatch.setattr(waiver_service, "_load_consensus_by_player_id", _REAL_LOAD_CONSENSUS)
+    monkeypatch.setattr(waiver_service, "load_espn_ownership", lambda *a: {})
+    cursor = _display_cursor(
+        [("godwin", "3116165", "Chris Godwin", "WR", "TB", None),
+         ("nobody", None, "No Projection", "WR", "TB", None)],
+        [("godwin", 14.5, 3)],
+    )
+    display = waiver_service._load_player_display(cursor, {"godwin", "nobody"}, None, 2026, 3)
+    assert display["godwin"]["core_player_id"] == "godwin"
+    assert display["godwin"]["projected_points"] == 14.5
+    assert display["godwin"]["consensus_pos_rank"] == 3
+    assert display["nobody"]["core_player_id"] == "nobody"
+    assert display["nobody"]["projected_points"] is None
+    assert display["nobody"]["consensus_pos_rank"] is None
+    # ownership is monkeypatched, so: one players query + one consensus query.
+    assert cursor.execute.call_count == 2
+
+
+def test_consensus_query_ranks_by_position_with_ties():
+    sql_cursor = MagicMock()
+    sql_cursor.fetchall.return_value = [("a", 20.0, 1), ("b", 15.0, 2), ("c", 15.0, 2)]
+    result = _REAL_LOAD_CONSENSUS(sql_cursor, ["a", "b", "c"], 2026, 3)
+    sql, params = sql_cursor.execute.call_args[0]
+    assert "RANK() OVER (PARTITION BY p.position ORDER BY s.projected_points DESC)" in sql
+    assert params == (2026, 3, ["a", "b", "c"])
+    assert result == {"a": (20.0, 1), "b": (15.0, 2), "c": (15.0, 2)}
+
+
+def test_core_player_id_is_never_the_espn_id(monkeypatch):
+    monkeypatch.setattr(waiver_service, "_load_consensus_by_player_id", _REAL_LOAD_CONSENSUS)
+    # espn_id "godwin" collides with another player's player_id: core_player_id stays the row's own.
+    monkeypatch.setattr(waiver_service, "load_espn_ownership", lambda *a: {})
+    cursor = _display_cursor([("p-1", "godwin", "Someone", "WR", "TB", None)], [])
+    display = waiver_service._load_player_display(cursor, {"p-1"}, None, 2026, 3)
+    assert display["p-1"]["core_player_id"] == "p-1"
+    assert display["p-1"]["espn_id"] == "godwin"
+
+
+def test_swap_summaries_carry_consensus_fields(monkeypatch):
+    monkeypatch.setattr(waiver_service, "_load_consensus_by_player_id", _REAL_LOAD_CONSENSUS)
+    monkeypatch.setattr(waiver_service, "load_espn_ownership", lambda *a: {})
+    cursor = _display_cursor(
+        [("fa", "1", "FA", "WR", "TB", None), ("bn", "2", "Bench", "WR", "TB", None)],
+        [("fa", 12.0, 5), ("bn", 6.0, 40)],
+    )
+    display = waiver_service._load_player_display(cursor, {"fa", "bn"}, None, 2026, 3)
+    rec = waiver_service._shape_recommendation(
+        {"kind": "swap", "position": "WR", "add_player_id": "fa", "drop_player_id": "bn",
+         "add_vorp_score": 3.0, "drop_vorp_score": 1.0},
+        display,
+    )
+    assert rec["free_agent"]["consensus_pos_rank"] == 5
+    assert rec["bench_player"]["projected_points"] == 6.0
+    assert rec["bench_player"]["core_player_id"] == "bn"
 
 
 def test_cross_position_swap_keeps_each_players_default_position():

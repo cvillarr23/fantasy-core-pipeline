@@ -135,10 +135,33 @@ def load_prior_week_waiver_pools(cursor, team_id: str, season: int, week: int,
     return bench_by_position, free_agents_by_position, {"source_mode": "rolling_prior_weeks", "source_weeks": weeks}
 
 
+def _load_consensus_by_player_id(cursor, player_ids: list, season: int, week: int) -> dict:
+    """player_id -> (projected_points, consensus_pos_rank) in one query. The rank is over every
+    player at the position with a stored source that week (1 = best, ties share a rank), not just
+    the requested ids. Keyed by players.player_id, never espn_id: the two id spaces overlap. A
+    player with no stored source is absent, so both fields stay null."""
+    cursor.execute(
+        """
+        SELECT player_id, projected_points, pos_rank FROM (
+            SELECT p.player_id, s.projected_points,
+                   RANK() OVER (PARTITION BY p.position ORDER BY s.projected_points DESC) AS pos_rank
+            FROM players p
+            JOIN weekly_stats s ON s.player_id = p.player_id AND s.season = %s AND s.week = %s
+            WHERE s.projected_points IS NOT NULL
+              AND (s.espn_projected_points IS NOT NULL OR s.sleeper_projected_points IS NOT NULL)
+        ) ranked
+        WHERE player_id = ANY(%s);
+        """,
+        (season, week, player_ids),
+    )
+    return {player_id: (projected, int(rank)) for player_id, projected, rank in cursor.fetchall()}
+
+
 def _load_player_display(cursor, player_ids: set, bye_weeks: dict | None = None,
                          season: int | None = None, week: int | None = None) -> dict:
-    """player_id -> {espn_id, name, position, pro_team, injury_status, bye_week, espn}, one batched
-    query plus one for the ESPN market signal (when season and week are given)."""
+    """player_id -> {core_player_id, espn_id, name, position, pro_team, injury_status, bye_week, espn,
+    projected_points, consensus_pos_rank}: one batched query, plus one each for the ESPN market signal
+    and the consensus projection/rank (when season and week are given)."""
     if not player_ids:
         return {}
     cursor.execute(
@@ -154,11 +177,17 @@ def _load_player_display(cursor, player_ids: set, bye_weeks: dict | None = None,
         load_espn_ownership(cursor, [row[0] for row in rows], season, week)
         if season is not None and week is not None else {}
     )
+    consensus = (
+        _load_consensus_by_player_id(cursor, [row[0] for row in rows], season, week)
+        if season is not None and week is not None else {}
+    )
     return {
-        player_id: {"espn_id": espn_id, "name": name, "position": position, "pro_team": team,
+        player_id: {"core_player_id": player_id, "espn_id": espn_id, "name": name, "position": position, "pro_team": team,
                     "injury_status": injury_status,
                     "bye_week": bye_week_for(team, bye_weeks or {}),
-                    "espn": espn_by_player.get(player_id)}
+                    "espn": espn_by_player.get(player_id),
+                    "projected_points": consensus.get(player_id, (None, None))[0],
+                    "consensus_pos_rank": consensus.get(player_id, (None, None))[1]}
         for player_id, espn_id, name, position, team, injury_status in rows
     }
 

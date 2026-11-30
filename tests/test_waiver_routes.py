@@ -35,6 +35,19 @@ def _mock_waiver_strategy_calls(monkeypatch, moves):
     )
 
 
+def _route_cursor(players, consensus=()):
+    """Cursor whose fetchall answers by the last statement: the consensus/rank query gets
+    `consensus`, every other read gets the player rows."""
+    cursor = MagicMock()
+
+    def fetchall():
+        sql = cursor.execute.call_args[0][0] if cursor.execute.call_args else ""
+        return list(consensus) if "RANK() OVER" in sql else players
+
+    cursor.fetchall.side_effect = fetchall
+    return cursor
+
+
 def test_get_waiver_recommendations_success(client, monkeypatch):
     _mock_waiver_strategy_calls(
         monkeypatch,
@@ -48,11 +61,10 @@ def test_get_waiver_recommendations_success(client, monkeypatch):
             }
         ],
     )
-    cursor = MagicMock()
-    cursor.fetchall.return_value = [
+    cursor = _route_cursor([
         ("rb_fa", "101", "FA RB", "RB", "SEA", None),
         ("rb_bench", "102", "Bench RB", "RB", "NYJ", "Out"),
-    ]
+    ])
 
     with patch("src.services.waiver_service.get_db_cursor", lambda: _fake_db_cursor(cursor)):
         response = client.get("/v1/waiver/recommendations?season=2026&week=3&horizon=1")
@@ -70,6 +82,10 @@ def test_get_waiver_recommendations_success(client, monkeypatch):
     assert rec["bench_player"]["position"] == "RB"
     assert rec["bench_player"]["injury_status"] == "Out"
     assert rec["rumor_sentiment"] is None
+    # No stored consensus row in this fixture: null, and the id is core's own player_id.
+    assert rec["free_agent"]["core_player_id"] == "rb_fa"
+    assert rec["free_agent"]["projected_points"] is None
+    assert rec["free_agent"]["consensus_pos_rank"] is None
     assert body["source_mode"] == "target_week"
     assert body["source_weeks"] == [3]
 
@@ -87,11 +103,10 @@ def test_waiver_players_carry_espn_ownership_and_null_when_missing(client, monke
         lambda *a, **k: {"rb_fa": EspnOwnership(pos_rank=5, percent_owned=70.0, percent_started=50.0,
                                                   percent_bench=20.0, percent_change=-1.5)},
     )
-    cursor = MagicMock()
-    cursor.fetchall.return_value = [
+    cursor = _route_cursor([
         ("rb_fa", "101", "FA RB", "RB", "SEA", None),
         ("rb_bench", "102", "Bench RB", "RB", "NYJ", None),
-    ]
+    ])
     with patch("src.services.waiver_service.get_db_cursor", lambda: _fake_db_cursor(cursor)):
         body = client.get("/v1/waiver/recommendations?season=2026&week=3&horizon=1").json()
 
@@ -116,11 +131,10 @@ def test_cross_position_swap_returns_each_players_default_position(client, monke
             }
         ],
     )
-    cursor = MagicMock()
-    cursor.fetchall.return_value = [
+    cursor = _route_cursor([
         ("jax_dst", "-16030", "Jacksonville Jaguars", "D/ST", "JAX", None),
         ("godwin", "3116165", "Chris Godwin", "WR", "TB", None),
-    ]
+    ])
 
     with patch("src.services.waiver_service.get_db_cursor", lambda: _fake_db_cursor(cursor)):
         response = client.get("/v1/waiver/recommendations?season=2026&week=3&horizon=1")
@@ -173,11 +187,10 @@ def test_get_waiver_recommendations_serializes_ir_and_add(client, monkeypatch):
         waiver_service.waiver_strategy, "load_best_free_agent_by_position",
         lambda cur, season, week: {"RB": {"player_id": "rb_fa", "vorp_score": 8.0}},
     )
-    cursor = MagicMock()
-    cursor.fetchall.return_value = [
+    cursor = _route_cursor([
         ("rb_fa", "101", "FA RB", "RB", "SEA", None),
         ("rb_hurt", "102", "Hurt RB", "RB", "NYJ", "IR"),
-    ]
+    ])
 
     with patch("src.services.waiver_service.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
          patch("src.services.waiver_service.load_open_ir_slots", return_value=1):
@@ -191,8 +204,9 @@ def test_get_waiver_recommendations_serializes_ir_and_add(client, monkeypatch):
     assert rec["ir_player"]["name"] == "Hurt RB"
     assert body["open_ir_slots"] == 1
     assert body["ir_moves"] == [{"action": "move_to_ir", "position": "RB", "player": {
-        "espn_id": "102", "name": "Hurt RB", "position": "RB", "pro_team": "NYJ", "injury_status": "IR", "net_vorp": -1.0,
-        "bye_week": None, "espn": None,
+        "core_player_id": "rb_hurt", "espn_id": "102", "name": "Hurt RB", "position": "RB", "pro_team": "NYJ",
+        "injury_status": "IR", "net_vorp": -1.0, "bye_week": None, "espn": None,
+        "projected_points": None, "consensus_pos_rank": None,
     }}]
 
 

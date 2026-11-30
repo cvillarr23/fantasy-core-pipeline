@@ -8837,7 +8837,7 @@
         "type": "object"
       },
       "ScoringRule": {
-        "description": "One league rule: `points_per` points per unit of the stat, or, for a range stat like\n\"7\u201313 points allowed\", once when it happens.",
+        "description": "One league rule: `points_per` points per unit of the stat, or, for a range stat like\n\"7–13 points allowed\", once when it happens.",
         "properties": {
           "category": {
             "title": "Category",
@@ -11531,6 +11531,28 @@
             ],
             "title": "Bye Week"
           },
+          "consensus_pos_rank": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consensus Pos Rank"
+          },
+          "core_player_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Core Player Id"
+          },
           "espn": {
             "anyOf": [
               {
@@ -11585,6 +11607,17 @@
           "pro_team": {
             "title": "Pro Team",
             "type": "string"
+          },
+          "projected_points": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projected Points"
           }
         },
         "required": [
