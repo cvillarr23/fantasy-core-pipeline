@@ -8810,6 +8810,50 @@
             "title": "Score",
             "type": "number"
           },
+          "starters_done": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starters Done"
+          },
+          "starters_out": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starters Out"
+          },
+          "starters_playing": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starters Playing"
+          },
+          "starters_yet_to_play": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starters Yet To Play"
+          },
           "team_id": {
             "title": "Team Id",
             "type": "string"

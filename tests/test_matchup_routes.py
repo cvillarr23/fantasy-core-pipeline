@@ -162,6 +162,20 @@ def test_scoreboard_alias_preserves_existing_response_shape(client):
     assert response.json() == payload
 
 
+def test_scoreboard_serializes_starter_counts_including_null(client):
+    team = {"team_id": "1", "name": "A", "logo_url": "", "score": 1.0, "projected": None}
+    payload = {"season": 2026, "week": 2, "matchups": [{
+        "home": {**team, "starters_playing": 1, "starters_yet_to_play": 2, "starters_done": 3, "starters_out": 0},
+        "away": team,
+    }]}
+    with patch("src.api.matchup.get_league_scoreboard", return_value=payload):
+        body = client.get("/v1/scoreboard?season=2026&week=2").json()
+
+    home, away = body["matchups"][0]["home"], body["matchups"][0]["away"]
+    assert (home["starters_playing"], home["starters_yet_to_play"], home["starters_done"], home["starters_out"]) == (1, 2, 3, 0)
+    assert [away[k] for k in ("starters_playing", "starters_yet_to_play", "starters_done", "starters_out")] == [None] * 4
+
+
 def test_roster_current_week_projections_with_real_service(client, monkeypatch):
     monkeypatch.setenv("ESPN_TEAM_ID", "8")
     players = [

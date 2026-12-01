@@ -982,3 +982,129 @@ def test_suggest_lineup_swaps_skips_a_chain_whose_displaced_starter_has_no_espn_
 
     assert result == {}
     assert "displaced starter" in caplog.text
+
+
+# --- scoreboard starter counts (#476) ---
+
+STARTER_SLOT_COUNTS = {"RB": 2, "WR": 1, "BE": 3, "IR": 1}  # 3 starting slots
+
+
+def _scoreboard_with_lineup(monkeypatch, lineup, statuses, bye_weeks=None, slot_counts=STARTER_SLOT_COUNTS, week=2):
+    monkeypatch.setattr(matchup_service, "load_team_game_status", lambda season, week: statuses)
+    monkeypatch.setattr(matchup_service, "bye_weeks_or_empty", lambda season: bye_weeks or {})
+    monkeypatch.setattr(matchup_service, "_load_lineup_slot_counts", lambda season: slot_counts)
+    monkeypatch.setattr(matchup_service, "_fetch_win_probabilities", lambda season, week: {})
+    monkeypatch.setattr(matchup_service, "load_completed_week", lambda season, week: [])
+    box = _make_box_score(_make_team(team_id=1), _make_team(team_id=2), home_lineup=lineup)
+    league = MagicMock()
+    league.box_scores.return_value = [box]
+    with patch("src.services.matchup_service.build_league", return_value=league):
+        return matchup_service.get_league_scoreboard(2026, week)["matchups"][0]
+
+
+def _starter(team, slot="RB", injury="ACTIVE", pid=1):
+    return _with_injury(_make_box_player(playerId=pid, slot_position=slot, proTeam=team), injury)
+
+
+def _with_injury(player, injury):
+    player.injuryStatus = injury
+    return player
+
+
+def _counts(team_info):
+    return (team_info["starters_playing"], team_info["starters_yet_to_play"],
+            team_info["starters_done"], team_info["starters_out"])
+
+
+def test_scoreboard_counts_before_kickoff_are_all_yet_to_play(monkeypatch):
+    lineup = [_starter("DET", "RB", pid=1), _starter("DET", "RB", pid=2), _starter("GB", "WR", pid=3)]
+    home = _scoreboard_with_lineup(monkeypatch, lineup, {"DET": "not_started", "GB": "not_started"})["home"]
+    assert _counts(home) == (0, 3, 0, 0)
+
+
+def test_scoreboard_counts_mid_week_mix_and_bench_excluded(monkeypatch):
+    lineup = [
+        _starter("DET", "RB", pid=1), _starter("GB", "RB", pid=2), _starter("KC", "WR", pid=3),
+        _starter("DET", "BE", pid=4), _starter("DET", "IR", pid=5),
+    ]
+    statuses = {"DET": "final", "GB": "in_progress", "KC": "not_started"}
+    home = _scoreboard_with_lineup(monkeypatch, lineup, statuses)["home"]
+    assert _counts(home) == (1, 1, 1, 0)
+    assert sum(_counts(home)) == 3
+
+
+def test_scoreboard_counts_final_week_all_done(monkeypatch):
+    lineup = [_starter("DET", "RB", pid=1), _starter("DET", "RB", pid=2), _starter("GB", "WR", pid=3)]
+    home = _scoreboard_with_lineup(monkeypatch, lineup, {"DET": "final", "GB": "final"})["home"]
+    assert _counts(home) == (0, 0, 3, 0)
+
+
+@pytest.mark.parametrize("injury", ["OUT", "INJURY_RESERVE", "SUSPENSION"])
+def test_scoreboard_counts_out_player_wins_over_game_state(monkeypatch, injury):
+    lineup = [_starter("DET", "RB", injury=injury, pid=1), _starter("DET", "RB", pid=2), _starter("GB", "WR", pid=3)]
+    home = _scoreboard_with_lineup(monkeypatch, lineup, {"DET": "in_progress", "GB": "final"})["home"]
+    assert _counts(home) == (1, 0, 1, 1)
+
+
+def test_scoreboard_counts_empty_slot_and_nfl_bye_are_out(monkeypatch):
+    lineup = [_starter("DET", "RB", pid=1), _starter("GB", "WR", pid=3)]  # one RB slot empty
+    statuses = {"DET": "not_started"}  # GB is on bye, so absent
+    home = _scoreboard_with_lineup(monkeypatch, lineup, statuses, bye_weeks={"GB": 2, "DET": 9})["home"]
+    assert _counts(home) == (0, 1, 0, 2)
+
+
+@pytest.mark.parametrize("statuses,slot_counts,lineup_empty", [
+    (None, STARTER_SLOT_COUNTS, False),          # NFL scoreboard unavailable
+    ({"DET": "final"}, None, False),             # slot capacity unknown
+    ({"DET": "final"}, STARTER_SLOT_COUNTS, True),  # no box-score lineup
+    ({"DET": "in_progress"}, STARTER_SLOT_COUNTS, False),  # GB status unknown and not a bye
+])
+def test_scoreboard_counts_are_null_when_unclassifiable(monkeypatch, statuses, slot_counts, lineup_empty):
+    lineup = [] if lineup_empty else [_starter("DET", "RB", pid=1), _starter("GB", "WR", pid=3)]
+    home = _scoreboard_with_lineup(monkeypatch, lineup, statuses, slot_counts=slot_counts)["home"]
+    assert _counts(home) == (None, None, None, None)
+    assert home["name"] == "Our Team" and home["score"] == 100.0  # existing fields unchanged
+
+
+def test_scoreboard_counts_live_completed_week_reads_done_and_out(monkeypatch):
+    lineup = [_starter("DET", "RB", injury="OUT", pid=1), _starter("DET", "RB", pid=2), _starter("GB", "WR", pid=3)]
+    home = _scoreboard_with_lineup(monkeypatch, lineup, {"DET": "final", "GB": "final"})["home"]
+    assert _counts(home) == (0, 0, 2, 1)
+
+
+def test_scoreboard_counts_completed_week_nfl_bye_and_empty_slot_are_out(monkeypatch):
+    lineup = [_starter("DET", "RB", pid=1), _starter("GB", "WR", pid=3)]  # one RB slot empty
+    home = _scoreboard_with_lineup(
+        monkeypatch, lineup, {"DET": "final", "KC": "final"}, bye_weeks={"GB": 2, "DET": 9}
+    )["home"]
+    assert _counts(home) == (0, 0, 1, 2)
+
+
+def test_scoreboard_counts_stored_completed_week_are_done_plus_empty_slots(monkeypatch):
+    def side(team_id, opponent_id, is_home, n_starters):
+        starters = [{"player_id": str(i), "slot": "RB"} for i in range(n_starters)]
+        return {
+            "team_id": team_id, "opponent_team_id": opponent_id, "is_home": is_home,
+            "team": {"name": f"T{team_id}", "logo_url": "", "score": 50.0, "projected": 40.0},
+            "starters": starters, "bench": [{"player_id": "b", "slot": "BE"}],
+        }
+
+    monkeypatch.setattr(matchup_service, "_load_lineup_slot_counts", lambda season: STARTER_SLOT_COUNTS)
+    monkeypatch.setattr(matchup_service, "load_completed_week", lambda season, week: [side("1", "2", True, 3), side("2", "1", False, 2)])
+
+    matchup = matchup_service.get_league_scoreboard(2026, 1)["matchups"][0]
+
+    assert _counts(matchup["home"]) == (0, 0, 3, 0)
+    assert _counts(matchup["away"]) == (0, 0, 2, 1)
+    assert matchup["home"]["score"] == 50.0 and matchup["home"]["projected"] == 40.0
+
+
+def test_scoreboard_counts_stored_completed_week_null_when_slot_capacity_unknown(monkeypatch):
+    monkeypatch.setattr(matchup_service, "_load_lineup_slot_counts", lambda season: None)
+    side = {"team_id": "1", "opponent_team_id": None, "is_home": True, "team": {"name": "A", "logo_url": "", "score": 1.0, "projected": None},
+            "starters": [{"slot": "RB"}], "bench": []}
+    monkeypatch.setattr(matchup_service, "load_completed_week", lambda season, week: [side])
+
+    home = matchup_service.get_league_scoreboard(2026, 1)["matchups"][0]["home"]
+
+    assert _counts(home) == (None, None, None, None)
