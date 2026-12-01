@@ -562,20 +562,22 @@ def _starter_slot_total(slot_counts: dict | None) -> int | None:
 
 
 def _count_starters(lineup, game_statuses: dict | None, bye_weeks: dict, week: int,
-                    starter_slots: int | None) -> dict:
+                    starter_slots: int | None, week_completed: bool = False) -> dict:
     """Playing / yet-to-play / done / out over the starting slots, from data the box score
     and the live overlay already hold. Out wins over game state: an OUT/IR/suspended
-    player, an NFL bye, or an unfilled slot. Anything we can't classify (no lineup, no game
-    status, unknown slot capacity) nulls all four so the UI hides the line rather than lying."""
+    player, an NFL bye, or an unfilled slot. In a completed week every starter that isn't out
+    is done. Anything we can't classify (no lineup, no game status, unknown slot capacity)
+    nulls all four so the UI hides the line rather than lying."""
     starters = [p for p in lineup or [] if p.slot_position not in BENCH_AND_IR_SLOTS]
-    if not lineup or game_statuses is None or starter_slots is None:
+    if not lineup or starter_slots is None or (game_statuses is None and not week_completed):
         return dict(_NULL_STARTER_COUNTS)
     counts = {"in_progress": 0, "not_started": 0, "final": 0, "out": max(0, starter_slots - len(starters))}
     for player in starters:
         pro_team = getattr(player, "proTeam", None)
-        status = game_status_for(pro_team, game_statuses)
+        status = "final" if week_completed else game_status_for(pro_team, game_statuses)
         injury = str(getattr(player, "injuryStatus", None) or "").upper()
-        if injury in STARTER_OUT_STATUSES or (status is None and bye_week_for(pro_team, bye_weeks) == week):
+        on_bye = bye_week_for(pro_team, bye_weeks) == week
+        if injury in STARTER_OUT_STATUSES or on_bye and (week_completed or status is None):
             counts["out"] += 1
         elif status in counts:
             counts[status] += 1
@@ -586,6 +588,19 @@ def _count_starters(lineup, game_statuses: dict | None, bye_weeks: dict, week: i
         "starters_yet_to_play": counts["not_started"],
         "starters_done": counts["final"],
         "starters_out": counts["out"],
+    }
+
+
+def _count_stored_starters(starters: list, starter_slots: int | None) -> dict:
+    """A stored (completed) week: the payload keeps no injury or bye flag, so every filled
+    starting slot is done and only unfilled slots are out."""
+    if not starters or starter_slots is None:
+        return dict(_NULL_STARTER_COUNTS)
+    return {
+        "starters_playing": 0,
+        "starters_yet_to_play": 0,
+        "starters_done": len(starters),
+        "starters_out": max(0, starter_slots - len(starters)),
     }
 
 
@@ -617,12 +632,12 @@ def get_league_scoreboard(season: int, week: int) -> dict:
 
 def _shape_scoreboard_matchup(box, win_probabilities: dict, game_statuses: dict | None = None,
                               bye_weeks: dict | None = None, week: int = 0,
-                              starter_slots: int | None = None) -> dict:
+                              starter_slots: int | None = None, week_completed: bool = False) -> dict:
     def chance(team):
         return win_probabilities.get(str(team.team_id)) if team is not None else None
 
     def counts(lineup):
-        return _count_starters(lineup, game_statuses, bye_weeks or {}, week, starter_slots)
+        return _count_starters(lineup, game_statuses, bye_weeks or {}, week, starter_slots, week_completed)
 
     return {
         "home": _shape_scoreboard_team(
@@ -637,7 +652,14 @@ def _shape_scoreboard_matchup(box, win_probabilities: dict, game_statuses: dict 
 def _load_league_scoreboard(season: int, week: int) -> dict:
     stored = load_completed_week(season, week)
     if stored:
-        return stored_scoreboard(stored, season, week)
+        scoreboard = stored_scoreboard(stored, season, week)
+        starter_slots = _starter_slot_total(_load_lineup_slot_counts(season))
+        starters_by_team = {side["team_id"]: side.get("starters") or [] for side in stored}
+        for matchup in scoreboard["matchups"]:
+            for team in (matchup["home"], matchup["away"]):
+                if team is not None:
+                    team.update(_count_stored_starters(starters_by_team.get(team["team_id"], []), starter_slots))
+        return scoreboard
     box_scores = _fetch_box_scores(season, week)
 
     win_probabilities = _fetch_win_probabilities(season, week)
@@ -645,8 +667,10 @@ def _load_league_scoreboard(season: int, week: int) -> dict:
     game_statuses = load_team_game_status(season, week)
     bye_weeks = bye_weeks_or_empty(season)
     starter_slots = _starter_slot_total(_load_lineup_slot_counts(season))
+    # Every NFL game final: a past week the sync hasn't stored yet reads as all done.
+    week_completed = bool(game_statuses) and all(v == "final" for v in game_statuses.values())
     matchups = [
-        _shape_scoreboard_matchup(box, win_probabilities, game_statuses, bye_weeks, week, starter_slots)
+        _shape_scoreboard_matchup(box, win_probabilities, game_statuses, bye_weeks, week, starter_slots, week_completed)
         for box in box_scores
     ]
     return {"season": season, "week": week, "matchups": matchups}
