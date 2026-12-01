@@ -549,7 +549,48 @@ def _load_current_team_matchup(season: int, week: int, our_team_id: str) -> dict
     )
 
 
-def _shape_scoreboard_team(team, score: float, projected: float, win_probability: float | None = None) -> dict | None:
+STARTER_OUT_STATUSES = {"OUT", "INJURY_RESERVE", "IR", "SUSPENSION", "SUSPENDED"}
+_NULL_STARTER_COUNTS = {
+    "starters_playing": None, "starters_yet_to_play": None, "starters_done": None, "starters_out": None,
+}
+
+
+def _starter_slot_total(slot_counts: dict | None) -> int | None:
+    if not slot_counts:
+        return None
+    return sum(count for slot, count in slot_counts.items() if slot not in BENCH_AND_IR_SLOTS)
+
+
+def _count_starters(lineup, game_statuses: dict | None, bye_weeks: dict, week: int,
+                    starter_slots: int | None) -> dict:
+    """Playing / yet-to-play / done / out over the starting slots, from data the box score
+    and the live overlay already hold. Out wins over game state: an OUT/IR/suspended
+    player, an NFL bye, or an unfilled slot. Anything we can't classify (no lineup, no game
+    status, unknown slot capacity) nulls all four so the UI hides the line rather than lying."""
+    starters = [p for p in lineup or [] if p.slot_position not in BENCH_AND_IR_SLOTS]
+    if not lineup or game_statuses is None or starter_slots is None:
+        return dict(_NULL_STARTER_COUNTS)
+    counts = {"in_progress": 0, "not_started": 0, "final": 0, "out": max(0, starter_slots - len(starters))}
+    for player in starters:
+        pro_team = getattr(player, "proTeam", None)
+        status = game_status_for(pro_team, game_statuses)
+        injury = str(getattr(player, "injuryStatus", None) or "").upper()
+        if injury in STARTER_OUT_STATUSES or (status is None and bye_week_for(pro_team, bye_weeks) == week):
+            counts["out"] += 1
+        elif status in counts:
+            counts[status] += 1
+        else:
+            return dict(_NULL_STARTER_COUNTS)
+    return {
+        "starters_playing": counts["in_progress"],
+        "starters_yet_to_play": counts["not_started"],
+        "starters_done": counts["final"],
+        "starters_out": counts["out"],
+    }
+
+
+def _shape_scoreboard_team(team, score: float, projected: float, win_probability: float | None = None,
+                           starter_counts: dict | None = None) -> dict | None:
     if team is None:
         return None
     return {
@@ -559,6 +600,7 @@ def _shape_scoreboard_team(team, score: float, projected: float, win_probability
         "score": score,
         "projected": projected,
         "win_probability": win_probability,
+        **(starter_counts or _NULL_STARTER_COUNTS),
     }
 
 
@@ -573,13 +615,22 @@ def get_league_scoreboard(season: int, week: int) -> dict:
     )
 
 
-def _shape_scoreboard_matchup(box, win_probabilities: dict) -> dict:
+def _shape_scoreboard_matchup(box, win_probabilities: dict, game_statuses: dict | None = None,
+                              bye_weeks: dict | None = None, week: int = 0,
+                              starter_slots: int | None = None) -> dict:
     def chance(team):
         return win_probabilities.get(str(team.team_id)) if team is not None else None
 
+    def counts(lineup):
+        return _count_starters(lineup, game_statuses, bye_weeks or {}, week, starter_slots)
+
     return {
-        "home": _shape_scoreboard_team(box.home_team, box.home_score, box.home_projected, chance(box.home_team)),
-        "away": _shape_scoreboard_team(box.away_team, box.away_score, box.away_projected, chance(box.away_team)),
+        "home": _shape_scoreboard_team(
+            box.home_team, box.home_score, box.home_projected, chance(box.home_team), counts(getattr(box, "home_lineup", None))
+        ),
+        "away": _shape_scoreboard_team(
+            box.away_team, box.away_score, box.away_projected, chance(box.away_team), counts(getattr(box, "away_lineup", None))
+        ),
     }
 
 
@@ -590,7 +641,14 @@ def _load_league_scoreboard(season: int, week: int) -> dict:
     box_scores = _fetch_box_scores(season, week)
 
     win_probabilities = _fetch_win_probabilities(season, week)
-    matchups = [_shape_scoreboard_matchup(box, win_probabilities) for box in box_scores]
+    # League-wide, once per request: one public NFL scoreboard read, no per-team ESPN calls.
+    game_statuses = load_team_game_status(season, week)
+    bye_weeks = bye_weeks_or_empty(season)
+    starter_slots = _starter_slot_total(_load_lineup_slot_counts(season))
+    matchups = [
+        _shape_scoreboard_matchup(box, win_probabilities, game_statuses, bye_weeks, week, starter_slots)
+        for box in box_scores
+    ]
     return {"season": season, "week": week, "matchups": matchups}
 
 

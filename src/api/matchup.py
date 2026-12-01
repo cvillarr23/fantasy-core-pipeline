@@ -148,6 +148,12 @@ class ScoreboardTeamInfo(BaseModel):
     projected: Optional[float]
     # Same meaning as TeamInfo.win_probability.
     win_probability: Optional[float] = None
+    # Counts over the starting slots (bench and IR excluded); each starter is in exactly one,
+    # so they sum to the slot count. All four are null on a bye or when the data is unknown.
+    starters_playing: Optional[int] = None
+    starters_yet_to_play: Optional[int] = None
+    starters_done: Optional[int] = None
+    starters_out: Optional[int] = None
 
 
 class ScoreboardMatchup(BaseModel):
