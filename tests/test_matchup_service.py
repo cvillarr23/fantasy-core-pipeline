@@ -448,6 +448,72 @@ def test_get_current_team_matchup_raises_on_bye_week_when_opposing_side_is_none(
             matchup_service.get_current_team_matchup(season=2026, week=2)
 
 
+def _live_matchup_league():
+    box = _make_box_score(
+        home_team=_make_team(team_id=8, team_name="Our Team"),
+        away_team=_make_team(team_id=9, team_name="Their Team"),
+        home_lineup=[_make_box_player(playerId=1, position="RB", slot_position="RB")],
+        away_lineup=[_make_box_player(playerId=2, position="RB", slot_position="RB")],
+    )
+    mock_league = MagicMock()
+    mock_league.box_scores.return_value = [box]
+    return mock_league
+
+
+def test_get_current_team_matchup_without_team_id_is_our_team_exactly_as_before(monkeypatch):
+    monkeypatch.setenv("ESPN_TEAM_ID", "8")
+
+    with patch("src.services.matchup_service.build_league", return_value=_live_matchup_league()), \
+         patch("src.services.matchup_service.compute_roster_deficits", return_value={"teams": {}}), \
+         patch("src.services.matchup_service.suggest_lineup_swaps", return_value={}):
+        default = matchup_service.get_current_team_matchup(season=2026, week=2)
+        explicit = matchup_service.get_current_team_matchup(season=2026, week=2, team_id="8")
+
+    assert default == explicit
+    assert set(default) == {"season", "week", "our_team", "opponent"}
+    assert default["our_team"]["team"]["name"] == "Our Team"
+    assert default["opponent"]["team"]["name"] == "Their Team"
+
+
+def test_get_current_team_matchup_with_team_id_views_that_team_as_ours(monkeypatch):
+    monkeypatch.setenv("ESPN_TEAM_ID", "8")
+
+    with patch("src.services.matchup_service.build_league", return_value=_live_matchup_league()), \
+         patch("src.services.matchup_service.compute_roster_deficits", return_value={"teams": {}}), \
+         patch("src.services.matchup_service.suggest_lineup_swaps", return_value={}):
+        result = matchup_service.get_current_team_matchup(season=2026, week=2, team_id="9")
+
+    assert result["our_team"]["team"]["name"] == "Their Team"
+    assert result["opponent"]["team"]["name"] == "Our Team"
+
+
+def test_get_current_team_matchup_with_unknown_team_id_raises(monkeypatch):
+    monkeypatch.setenv("ESPN_TEAM_ID", "8")
+
+    with patch("src.services.matchup_service.build_league", return_value=_live_matchup_league()):
+        with pytest.raises(matchup_service.NoMatchupFoundError):
+            matchup_service.get_current_team_matchup(season=2026, week=2, team_id="99")
+
+
+def test_stored_matchup_with_team_id_swaps_sides_and_unknown_team_id_raises(monkeypatch):
+    monkeypatch.setenv("ESPN_TEAM_ID", "8")
+    monkeypatch.setattr(matchup_service, "player_ids_by_espn_id", lambda espn_ids: {})
+
+    def side(team_id, opponent_id, name):
+        return {"team_id": team_id, "opponent_team_id": opponent_id, "team": {"name": name}, "starters": [], "bench": []}
+
+    monkeypatch.setattr(
+        matchup_service, "load_completed_week",
+        lambda season, week: [side("8", "9", "Our Team"), side("9", "8", "Their Team")],
+    )
+
+    result = matchup_service.get_current_team_matchup(season=2026, week=1, team_id="9")
+    assert result["our_team"]["team"]["name"] == "Their Team"
+    assert result["opponent"]["team"]["name"] == "Our Team"
+    with pytest.raises(matchup_service.NoMatchupFoundError):
+        matchup_service.get_current_team_matchup(season=2026, week=1, team_id="99")
+
+
 def test_get_current_team_matchup_caches_within_ttl(monkeypatch, read_cache_redis):
     monkeypatch.setenv("ESPN_TEAM_ID", "8")
     box = _make_box_score(home_team=_make_team(team_id=8), away_team=_make_team(team_id=9))

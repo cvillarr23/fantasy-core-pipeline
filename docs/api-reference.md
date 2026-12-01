@@ -136,7 +136,7 @@ Accepted means queued by the API, not done on ESPN. See [Queue publishing](./que
 | `GET` | `/v1/league/teams` | List league teams. | No |  |
 | `GET` | `/v1/live/players` | Show live game state and points for players by id. | No |  |
 | `GET` | `/v1/livez` | Liveness probe; checks no dependencies. | No |  |
-| `GET` | `/v1/matchup` | Show our matchup for a season and week. | No |  |
+| `GET` | `/v1/matchup` | Show our matchup, or any team's with `team_id`, for a season and week. | No |  |
 | `GET` | `/v1/matchup/feed` | List live plays and news for both sides' players, newest first. | No |  |
 | `GET` | `/v1/matchup/games/{event_id}` | Show one NFL game's fantasy split, players with scoring breakdowns, and plays. | No |  |
 | `GET` | `/v1/matchup/roster` | Show a matchup roster with swap and IR suggestions. | No |  |
@@ -173,6 +173,10 @@ Accepted means queued by the API, not done on ESPN. See [Queue publishing](./que
 ## Matchup response fields
 
 Notes on `GET /v1/matchup` (and the team fields shared with `GET /v1/matchup/scoreboard`) that the schema alone doesn't say.
+
+### `team_id`
+
+`GET /v1/matchup` takes an optional `team_id`, an ESPN team id. Omitted, `our_team` is our team. Given, `our_team` is that team and `opponent` is its opponent, with deficit flags and swap suggestions computed for that team. An id that isn't in the league's matchups for the week returns 404.
 
 ### Player ids
 

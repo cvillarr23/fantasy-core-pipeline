@@ -13715,6 +13715,7 @@
     },
     "/v1/matchup": {
       "get": {
+        "description": "The matchup of one team for a season and week: our team by default, or any league team\nvia `team_id`, which then fills `our_team` with that team and `opponent` with its opponent.\nAn unknown `team_id` is a 404.",
         "operationId": "get_matchup_v1_matchup_get",
         "parameters": [
           {
@@ -13733,6 +13734,24 @@
             "schema": {
               "title": "Week",
               "type": "integer"
+            }
+          },
+          {
+            "description": "ESPN team id whose matchup to show as `our_team`. Defaults to our team.",
+            "in": "query",
+            "name": "team_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ESPN team id whose matchup to show as `our_team`. Defaults to our team.",
+              "title": "Team Id"
             }
           }
         ],

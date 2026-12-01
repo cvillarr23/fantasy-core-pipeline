@@ -95,9 +95,18 @@ class MatchupResponse(BaseModel):
 
 
 @matchup_router.get("", response_model=MatchupResponse)
-def get_matchup(season: int, week: int):
+def get_matchup(
+    season: int,
+    week: int,
+    team_id: Optional[str] = Query(
+        None, description="ESPN team id whose matchup to show as `our_team`. Defaults to our team."
+    ),
+):
+    """The matchup of one team for a season and week: our team by default, or any league team
+    via `team_id`, which then fills `our_team` with that team and `opponent` with its opponent.
+    An unknown `team_id` is a 404."""
     try:
-        return live_service.overlay_matchup(get_current_team_matchup(season, week))
+        return live_service.overlay_matchup(get_current_team_matchup(season, week, team_id))
     except NoMatchupFoundError as e:
         raise HTTPException(status_code=404, detail=str(e))
     except ESPNTimeoutError as e:

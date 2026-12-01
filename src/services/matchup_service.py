@@ -477,8 +477,9 @@ def _stored_side(side: dict, rules: dict | None) -> dict:
     }
 
 
-def get_current_team_matchup(season: int, week: int) -> dict:
-    our_team_id = os.getenv("ESPN_TEAM_ID")
+def get_current_team_matchup(season: int, week: int, team_id: str | None = None) -> dict:
+    """`team_id` is an ESPN team id; omitted means our own team (`ESPN_TEAM_ID`)."""
+    our_team_id = team_id or os.getenv("ESPN_TEAM_ID")
     return cached(
         ["matchup", *league_key(season), our_team_id, week],
         BOX_SCORE_CACHE_TTL_SECONDS,
