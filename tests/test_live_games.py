@@ -466,11 +466,47 @@ def test_rush_turnover_kick_defense_and_unknown_types():
     untyped = _play("something")
 
     assert lg.classify_play(rush, wr, lg._play_teams(rush)) == "rush"
-    assert lg.classify_play(pick, qb, lg._play_teams(pick)) == "turnover"
+    assert lg.classify_play(pick, qb, lg._play_teams(pick), [qb]) == "turnover"
     assert lg.classify_play(pick, dst, lg._play_teams(pick)) == "defense"
     assert lg.classify_play(fg, kicker, lg._play_teams(fg)) == "kick"
     assert lg.classify_play(penalty, qb, lg._play_teams(penalty)) == "other"
     assert lg.classify_play(untyped, qb, lg._play_teams(untyped)) is None
+
+
+def _types(play, *players):
+    teams = lg._play_teams(play)
+    return {p["player_id"]: lg.classify_play(play, p, teams, list(players)) for p in players}
+
+
+def test_interception_is_a_turnover_for_the_passer_only():
+    qb, wr = _qb_and_wr()
+    pick = _play("B.Purdy pass intended for K.Juszczyk INTERCEPTED", isTurnover=True, type={"text": "Interception"})
+
+    assert _types(pick, qb, wr) == {"qb": "turnover", "wr": "other"}
+
+
+def test_lost_fumble_after_a_catch_is_the_receivers_turnover_and_the_qbs_pass():
+    qb, wr = _qb_and_wr()
+    fumble = _play("B.Purdy pass to K.Juszczyk FUMBLES, RECOVERED", isTurnover=True,
+                   type={"text": "Fumble Recovery (Opponent)"})
+
+    assert _types(fumble, qb, wr) == {"qb": "pass", "wr": "turnover"}
+
+
+def test_a_qb_alone_on_a_lost_fumble_is_a_turnover():
+    qb, _ = _qb_and_wr()
+    strip = _play("B.Purdy sacked, FUMBLES", isTurnover=True, type={"text": "Fumble Recovery (Opponent)"})
+
+    assert _types(strip, qb) == {"qb": "turnover"}
+
+
+def test_a_fumble_that_is_not_lost_is_other_and_a_sack_is_a_pass_for_the_qb():
+    qb, wr = _qb_and_wr()
+    kept = _play("B.Purdy pass to K.Juszczyk FUMBLES, recovered by SF", type={"text": "Fumble Recovery (Own)"})
+    sack = _play("B.Purdy sacked at SF 36 for -7 yards", type={"text": "Sack"})
+
+    assert _types(kept, qb, wr) == {"qb": "other", "wr": "other"}
+    assert _types(sack, qb) == {"qb": "pass"}
 
 
 def test_shaped_plays_carry_play_types(league):

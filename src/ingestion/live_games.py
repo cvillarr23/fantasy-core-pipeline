@@ -117,8 +117,8 @@ DST_SLOT_ID = 16
 NON_SCORING_SLOT_IDS = {20, 21}
 # Substrings of ESPN's `type.text` for a play, per `play_type`.
 KICK_WORDS = ("field goal", "punt", "kickoff", "extra point")
-PASS_WORDS = ("pass", "sack", "interception")
-RUSH_WORDS = ("rush", "fumble")
+PASS_WORDS = ("pass", "sack")
+RUSH_WORDS = ("rush",)
 NAME_SUFFIX = re.compile(r"\s+(Jr\.?|Sr\.?|II|III|IV|V)$")
 
 
@@ -458,20 +458,35 @@ def _all_plays(summary: dict) -> list:
     return plays
 
 
-def classify_play(play: dict, player: dict, teams: dict):
+def classify_play(play: dict, player: dict, teams: dict, players: list | None = None):
     """One matchup player's `play_type` for a play, from ESPN's play type and team
-    participants, never the play text. A pass credits the QB `pass` and any other offense
-    player `reception`; a turnover is `turnover` for the offense; a D/ST is `defense`. A type
-    we have no category for is `other`; None when ESPN gives no type at all."""
+    participants, never the play text. `players` are all the matchup players on the play.
+    - A pass credits the QB `pass` and any other offense player `reception`.
+    - An interception is `turnover` for the QB only; other offense players get `other`.
+    - A lost fumble (`isTurnover`) is `turnover` for the ball carrier, the non-QB offense
+      player; a QB alongside one is `pass`. A QB alone (strip sack, QB run) is `turnover`.
+    - A D/ST is `defense`, a kicker or kicking play `kick`. A fumble that isn't lost is not a
+      category of its own, so it is `other` unless a pass or rush type already matches.
+    A type we have no category for is `other`; None when ESPN gives no type at all."""
     if player["is_dst"]:
         return "defense"
     kind = ((play.get("type") or {}).get("text") or "").lower()
     if player.get("position") == "K" or any(word in kind for word in KICK_WORDS):
         return "kick"
-    if play.get("isTurnover") and teams.get(player["pro_team_id"]) == "offense":
-        return "turnover"
+    is_qb = player.get("position") == "QB"
+    if teams.get(player["pro_team_id"]) == "offense":
+        if "interception" in kind:
+            return "turnover" if is_qb else "other"
+        if play.get("isTurnover"):
+            others = [
+                p for p in players or [] if p is not player and not p["is_dst"]
+                and p.get("position") != "QB" and teams.get(p["pro_team_id"]) == "offense"
+            ]
+            if not is_qb:
+                return "turnover"
+            return "pass" if others else "turnover"
     if any(word in kind for word in PASS_WORDS):
-        return "pass" if player.get("position") == "QB" else "reception"
+        return "pass" if is_qb else "reception"
     if any(word in kind for word in RUSH_WORDS):
         return "rush"
     return "other" if kind else None
@@ -486,6 +501,7 @@ def shape_plays(summary: dict, roster: list) -> list:
         player_ids = _play_player_ids(play, roster, patterns)
         if player_ids:
             teams, by_id = _play_teams(play), {p["player_id"]: p for p in roster}
+            on_play = [by_id[pid] for pid in player_ids]
             shaped.append({
                 "play_id": str(play.get("id")),
                 "period": (play.get("period") or {}).get("number"),
@@ -493,7 +509,7 @@ def shape_plays(summary: dict, roster: list) -> list:
                 "text": play.get("text"),
                 "player_ids": player_ids,
                 "scoring": bool(play.get("scoringPlay")),
-                "play_types": {pid: classify_play(play, by_id[pid], teams) for pid in player_ids},
+                "play_types": {pid: classify_play(play, by_id[pid], teams, on_play) for pid in player_ids},
             })
         if len(shaped) >= MAX_PLAYS:
             break
