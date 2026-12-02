@@ -226,7 +226,7 @@ def test_plays_name_matchup_players_newest_first(league):
     kickoff = plays[-1]
     assert kickoff["text"].startswith("W.Reichard kicks")
     assert set(kickoff["player_ids"]) == {"p4567104", "p3126486"}
-    assert set(kickoff) == {"play_id", "period", "clock", "text", "player_ids", "scoring"}
+    assert set(kickoff) == {"play_id", "period", "clock", "text", "player_ids", "scoring", "play_types"}
 
 
 def _stamped_play(play_id, *player_ids):
@@ -440,6 +440,78 @@ def test_dst_is_tagged_on_its_return_touchdowns():
                  type={"text": "Punt Return Touchdown"})
 
     assert lg._play_player_ids(play, [dst], {}) == ["JAX"]
+
+
+def _qb_and_wr():
+    return [dict(_player("Brock", "Purdy", pid="qb"), position="QB"),
+            dict(_player("Kyle", "Juszczyk", pid="wr"), position="WR")]
+
+
+def test_a_pass_is_pass_for_the_qb_and_reception_for_the_receiver():
+    qb, wr = _qb_and_wr()
+    play = _play("B.Purdy pass short right to K.Juszczyk", type={"text": "Pass Reception"})
+
+    assert lg.classify_play(play, qb, lg._play_teams(play)) == "pass"
+    assert lg.classify_play(play, wr, lg._play_teams(play)) == "reception"
+
+
+def test_rush_turnover_kick_defense_and_unknown_types():
+    qb, wr = _qb_and_wr()
+    kicker = dict(_player("Eddy", "Pineiro", pid="k"), position="K")
+    dst = _player("Jaguars", "D/ST", team="2", pid="JAX", dst=True)
+    rush = _play("K.Juszczyk right end", type={"text": "Rush"})
+    pick = _play("B.Purdy pass INTERCEPTED", isTurnover=True, type={"text": "Interception"})
+    fg = _play("E.Pineiro 38 yard field goal is GOOD", type={"text": "Field Goal Good"})
+    penalty = _play("PENALTY on SF", type={"text": "Penalty"})
+    untyped = _play("something")
+
+    assert lg.classify_play(rush, wr, lg._play_teams(rush)) == "rush"
+    assert lg.classify_play(pick, qb, lg._play_teams(pick)) == "turnover"
+    assert lg.classify_play(pick, dst, lg._play_teams(pick)) == "defense"
+    assert lg.classify_play(fg, kicker, lg._play_teams(fg)) == "kick"
+    assert lg.classify_play(penalty, qb, lg._play_teams(penalty)) == "other"
+    assert lg.classify_play(untyped, qb, lg._play_teams(untyped)) is None
+
+
+def test_shaped_plays_carry_play_types(league):
+    plays = lg.shape_plays(fixture("summary_final.json"), roster(league))
+
+    assert all(set(p["play_types"]) == set(p["player_ids"]) for p in plays)
+    assert {t for p in plays for t in p["play_types"].values()} <= {
+        "rush", "reception", "pass", "turnover", "kick", "defense", "other", None}
+
+
+def _entry(pid, team, slot, points):
+    return {"player_id": pid, "value": {"fantasy_team_id": team, "lineup_slot_id": slot, "live_points": points}}
+
+
+def test_matchup_totals_count_starters_only_and_none_when_unknown():
+    roster_ = [_entry("a", "8", 0, 10.0), _entry("b", "8", 20, 99.0), _entry("c", "7", 2, 4.5), _entry("d", "7", 4, None)]
+
+    assert lg.matchup_totals(roster_, "8") == {"mine": 10.0, "theirs": 4.5}
+    assert lg.matchup_totals(roster_, None) is None
+    assert lg.matchup_totals([_entry("a", "8", 0, None), _entry("c", "7", 2, None)], "8") is None
+    assert lg.matchup_totals([_entry("a", "8", 0, 3.0)], "8") is None
+
+
+def test_score_after_is_stored_with_the_play_and_survives_a_later_correction():
+    first = lg.attach_play_deltas([_stamped_play("1", "a")], [], {}, {"a": 5.0}, NOW,
+                                  score_after={"mine": 5.0, "theirs": 2.0})
+    # Next tick: ESPN corrected the totals, and a new play arrives.
+    second = lg.attach_play_deltas(
+        [_stamped_play("2", "a"), _stamped_play("1", "a")], first, {"a": 5.0}, {"a": 6.0}, NOW,
+        score_after={"mine": 4.0, "theirs": 2.0})
+
+    assert second[0]["score_after"] == {"mine": 4.0, "theirs": 2.0}
+    assert second[1]["score_after"] == {"mine": 5.0, "theirs": 2.0}
+
+
+def test_play_stored_before_score_after_existed_reads_null():
+    stored = {**_stamped_play("1", "a"), "recorded_at": "2026-11-23T17:00:00Z", "fantasy_delta": {"a": 2.0}}
+
+    stamped = lg.attach_play_deltas([_stamped_play("1", "a")], [stored], {}, {}, NOW, score_after={"mine": 1.0, "theirs": 1.0})
+
+    assert stamped[0]["score_after"] is None
 
 
 def test_plays_are_capped():
