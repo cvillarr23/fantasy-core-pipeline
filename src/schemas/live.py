@@ -67,6 +67,11 @@ class WeeklyLogEntry(BaseModel):
     points: Optional[float] = None
 
 
+class ScoreAfter(BaseModel):
+    mine: float
+    theirs: float
+
+
 class FeedItem(BaseModel):
     type: Literal["play", "news"]
     # Opaque; pass the last item's value as `before` for the next page.
@@ -90,6 +95,11 @@ class FeedItem(BaseModel):
     # Change in the player's live points from this play; null when it can't be told (see
     # src/ingestion/live_games.py, `attach_play_deltas`).
     fantasy_delta: Optional[float] = None
+    # ESPN's play category for this player; null when ESPN gives no known type.
+    play_type: Optional[Literal["rush", "reception", "pass", "turnover", "kick", "defense", "other"]] = None
+    # Both sides' starters' totals as core recorded them when it first saw the play; null for
+    # plays recorded before this existed or when the totals weren't known then.
+    score_after: Optional[ScoreAfter] = None
     # News items.
     news_id: Optional[int] = None
     source: Optional[str] = None

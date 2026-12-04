@@ -26,7 +26,11 @@ Each tick writes, with a 6h TTL so stale data ages out:
   one new play in the same tick (the change can't be split) or when the player had no earlier
   `live:player` row (first tick, or after a restart with the keys expired), or when the previous
   tick didn't refresh that game's plays (its summary or stored plays couldn't be read), since
-  `live:player` moved on without them. Both are carried forward unchanged on later ticks
+  `live:player` moved on without them. `play_types` (`classify_play`: `player_id` -> rush,
+  reception, pass, turnover, kick, defense or null) comes from ESPN's play type and team
+  participants. `score_after` is `{mine, theirs}`, both sides' starters' points as read at the
+  tick that first saw the play (null when unknown, e.g. `ESPN_TEAM_ID` unset), so a later
+  stat correction never rewrites it. All are carried forward unchanged on later ticks
   (`attach_play_deltas`). When the stored plays can't be read, that game's list is left as it is
   for the tick rather than rewritten.
 - `live:player_ids`, a JSON list of this tick's `live:player` ids, so readers needn't scan.
@@ -110,6 +114,11 @@ TWO_POINT_IDS = (19, 26, 44)
 
 # ESPN's lineupSlotId for a D/ST (POSITION_MAP 16).
 DST_SLOT_ID = 16
+NON_SCORING_SLOT_IDS = {20, 21}
+# Substrings of ESPN's `type.text` for a play, per `play_type`.
+KICK_WORDS = ("field goal", "punt", "kickoff", "extra point")
+PASS_WORDS = ("pass", "sack")
+RUSH_WORDS = ("rush",)
 NAME_SUFFIX = re.compile(r"\s+(Jr\.?|Sr\.?|II|III|IV|V)$")
 
 
@@ -346,6 +355,7 @@ def shape_roster_player(team_id, entry, season, week, player_id, event_by_pro_te
         "first_name": player.get("firstName") or "",
         "last_name": player.get("lastName") or "",
         "pro_team_id": pro_team_id,
+        "position": DEFAULT_POSITIONS.get(player.get("defaultPositionId")),
         "is_dst": entry.get("lineupSlotId") == DST_SLOT_ID or str(entry.get("playerId", "")).startswith("-"),
         "value": {
             "event_id": event_by_pro_team.get(pro_team_id),
@@ -448,13 +458,50 @@ def _all_plays(summary: dict) -> list:
     return plays
 
 
+def classify_play(play: dict, player: dict, teams: dict, players: list | None = None):
+    """One matchup player's `play_type` for a play, from ESPN's play type and team
+    participants, never the play text. `players` are all the matchup players on the play.
+    - A pass credits the QB `pass` and any other offense player `reception`.
+    - An interception is `turnover` for the QB only; other offense players get `other`.
+    - A lost fumble (`isTurnover`) is `turnover` for the ball carrier, the non-QB offense
+      player; a QB alongside one is `pass`. A QB alone (strip sack, QB run) is `turnover`.
+    - A D/ST is `defense`, a kicker or kicking play `kick`. A fumble that isn't lost is not a
+      category of its own, so it is `other` unless a pass or rush type already matches.
+    A type we have no category for is `other`; None when ESPN gives no type at all."""
+    if player["is_dst"]:
+        return "defense"
+    kind = ((play.get("type") or {}).get("text") or "").lower()
+    if player.get("position") == "K" or any(word in kind for word in KICK_WORDS):
+        return "kick"
+    is_qb = player.get("position") == "QB"
+    if teams.get(player["pro_team_id"]) == "offense":
+        if "interception" in kind:
+            return "turnover" if is_qb else "other"
+        if play.get("isTurnover"):
+            others = [
+                p for p in players or [] if p is not player and not p["is_dst"]
+                and p.get("position") != "QB" and teams.get(p["pro_team_id"]) == "offense"
+            ]
+            if not is_qb:
+                return "turnover"
+            return "pass" if others else "turnover"
+    if any(word in kind for word in PASS_WORDS):
+        return "pass" if is_qb else "reception"
+    if any(word in kind for word in RUSH_WORDS):
+        return "rush"
+    return "other" if kind else None
+
+
 def shape_plays(summary: dict, roster: list) -> list:
-    """`live:plays:{event_id}`: plays that involve a matchup player, newest first, capped."""
+    """`live:plays:{event_id}`: plays that involve a matchup player, newest first, capped.
+    `play_types` maps each of the play's players to their `classify_play` category."""
     patterns = {p["player_id"]: _name_pattern(p) for p in roster if not p["is_dst"]}
     shaped = []
     for play in reversed(_all_plays(summary)):
         player_ids = _play_player_ids(play, roster, patterns)
         if player_ids:
+            teams, by_id = _play_teams(play), {p["player_id"]: p for p in roster}
+            on_play = [by_id[pid] for pid in player_ids]
             shaped.append({
                 "play_id": str(play.get("id")),
                 "period": (play.get("period") or {}).get("number"),
@@ -462,6 +509,7 @@ def shape_plays(summary: dict, roster: list) -> list:
                 "text": play.get("text"),
                 "player_ids": player_ids,
                 "scoring": bool(play.get("scoringPlay")),
+                "play_types": {pid: classify_play(play, by_id[pid], teams, on_play) for pid in player_ids},
             })
         if len(shaped) >= MAX_PLAYS:
             break
@@ -482,11 +530,40 @@ def _play_delta(player_id, new_counts: Counter, previous_points: dict, current_p
 def _carried_play(play: dict, earlier: dict) -> dict:
     """A play an earlier tick stored keeps the stamp and deltas it got then: the baseline has
     moved on since, so recomputing would give zero."""
-    return {**play, "recorded_at": earlier.get("recorded_at"), "fantasy_delta": earlier.get("fantasy_delta") or {}}
+    return {
+        **play,
+        "recorded_at": earlier.get("recorded_at"),
+        "fantasy_delta": earlier.get("fantasy_delta") or {},
+        "score_after": earlier.get("score_after"),
+    }
 
 
-def attach_play_deltas(plays, previous_plays, previous_points, current_points, now, baseline_stale=False) -> list:
-    """Stamps each play with `recorded_at` and `fantasy_delta`. A play stored by an earlier
+def matchup_totals(roster: list, my_team_id):
+    """`{mine, theirs}`: each side's starters' `live_points` (bench and IR never count; a
+    starter with no points yet counts 0), the same total the live API shows. None when it
+    can't be told: our team unknown, a side with no starters, or nobody has points yet."""
+    totals, known = {"mine": None, "theirs": None}, False
+    if not my_team_id:
+        return None
+    for player in roster:
+        value = player["value"]
+        slot = value.get("lineup_slot_id")
+        if slot is None or slot in NON_SCORING_SLOT_IDS:
+            continue
+        side = "mine" if str(value.get("fantasy_team_id")) == str(my_team_id) else "theirs"
+        points = value.get("live_points")
+        known = known or points is not None
+        totals[side] = round((totals[side] or 0.0) + (points or 0.0), 2)
+    if not known or totals["mine"] is None or totals["theirs"] is None:
+        return None
+    return totals
+
+
+def attach_play_deltas(
+    plays, previous_plays, previous_points, current_points, now, baseline_stale=False, score_after=None
+) -> list:
+    """Stamps each play with `recorded_at`, `fantasy_delta` and `score_after` (the matchup
+    totals at the tick that first saw it, shared by that tick's new plays; null when unknown). A play stored by an earlier
     tick keeps what it had; a new one is stamped now, with each of its players' point change
     since the previous tick. `previous_points` / `current_points` map our player id to
     `live_points`; a player missing from `previous_points` had no earlier snapshot.
@@ -510,7 +587,7 @@ def attach_play_deltas(plays, previous_plays, previous_points, current_points, n
             player_id: _play_delta(player_id, new_counts, baseline, current_points)
             for player_id in play["player_ids"]
         }
-        stamped.append({**play, "recorded_at": _iso(now), "fantasy_delta": deltas})
+        stamped.append({**play, "recorded_at": _iso(now), "fantasy_delta": deltas, "score_after": score_after})
     return stamped
 
 
@@ -625,13 +702,14 @@ class LiveGamesPoller:
             return plays
         previous_points = self._previous_points(roster)
         current_points = {p["player_id"]: p["value"]["live_points"] for p in roster}
+        score_after = matchup_totals(roster, os.getenv("ESPN_TEAM_ID"))
         stamped = {}
         for event_id, event_plays in plays.items():
             previous_plays = self._previous_plays(event_id)
             if previous_plays is not None:
                 stamped[event_id] = attach_play_deltas(
                     event_plays, previous_plays, previous_points, current_points, now,
-                    baseline_stale=event_id in self.unrefreshed,
+                    baseline_stale=event_id in self.unrefreshed, score_after=score_after,
                 )
         return stamped
 

@@ -244,6 +244,21 @@ def test_feed_is_newest_first_with_sides_and_deltas(seeded):
     assert feed["items"][2]["scoring"] is True and feed["items"][0]["scoring"] is False and feed["next_before"] is None
 
 
+def test_feed_carries_play_type_and_the_stored_score_after(seeded):
+    seeded.data[f"live:plays:{LIVE_EVENT}"] = [
+        play("12", ["bijan", "evans"], "2026-11-23T17:59:30Z", {}, play_types={"bijan": "rush", "evans": None},
+             score_after={"mine": 31.5, "theirs": 28.0}),
+        play("11", ["bijan"], "2026-11-23T17:57:00Z", {}),
+    ]
+    items = {(i["play_id"], i["player_id"]): i for i in live_service.load_feed(2026, 11, 50, now=NOW)["items"]}
+
+    assert items[("12", "bijan")]["play_type"] == "rush"
+    assert items[("12", "evans")]["play_type"] is None
+    assert items[("12", "bijan")]["score_after"] == {"mine": 31.5, "theirs": 28.0}
+    # A play stored before the fields existed.
+    assert items[("11", "bijan")]["play_type"] is None and items[("11", "bijan")]["score_after"] is None
+
+
 def test_feed_pages_with_before(seeded):
     first = live_service.load_feed(2026, 11, 2, now=NOW)
     second = live_service.load_feed(2026, 11, 2, before=first["next_before"], now=NOW)

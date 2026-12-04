@@ -2342,6 +2342,26 @@
             ],
             "title": "Play Id"
           },
+          "play_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "rush",
+                  "reception",
+                  "pass",
+                  "turnover",
+                  "kick",
+                  "defense",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Play Type"
+          },
           "player_id": {
             "title": "Player Id",
             "type": "string"
@@ -2367,6 +2387,16 @@
               }
             ],
             "title": "Position"
+          },
+          "score_after": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScoreAfter"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "scoring": {
             "anyOf": [
@@ -8360,6 +8390,24 @@
           "counterparty_weight"
         ],
         "title": "ScheduleWeek",
+        "type": "object"
+      },
+      "ScoreAfter": {
+        "properties": {
+          "mine": {
+            "title": "Mine",
+            "type": "number"
+          },
+          "theirs": {
+            "title": "Theirs",
+            "type": "number"
+          }
+        },
+        "required": [
+          "mine",
+          "theirs"
+        ],
+        "title": "ScoreAfter",
         "type": "object"
       },
       "ScoreBreakdownLine": {

@@ -370,6 +370,8 @@ def _play_item(event_id: str, label: str | None, play: dict, player_id: str, who
         "text": play.get("text"),
         "scoring": bool(play.get("scoring")),
         "fantasy_delta": (play.get("fantasy_delta") or {}).get(player_id),
+        "play_type": (play.get("play_types") or {}).get(player_id),
+        "score_after": play.get("score_after"),
     }
 
 
