@@ -5,15 +5,18 @@ Enumerates, prefilters, scores and classifies every 1-for-1, 2-for-1 and 1-for-2
 between our team and each counterparty for the upcoming week (or --week), then replaces
 that week's stored candidates (src/services/trade_candidate_service.py), which
 GET /v1/trade/candidates serves. Exit 1 when the week can't be resolved or the trade
-context is unavailable; exit 0 without writing once the regular season is over.
+context is unavailable; exit 0 without writing once the regular season is over or the
+league's trade deadline has passed (`league_settings.playoff_settings.trade_deadline`): nothing
+can be proposed then, so no candidates pile up.
 """
 import argparse
 import logging
 import os
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
+from src.database import get_db_cursor
 from src.nfl_schedule import WeekResolutionError, resolve_upcoming_week
 from src.services import run_log_service
 from src.services.trade_candidate_service import (
@@ -25,6 +28,34 @@ from src.services.trade_context_service import TradeContextUnavailable
 from src.telemetry import configure_tracing
 
 logger = logging.getLogger("TradeCandidatesJob")
+
+PAST_TRADE_DEADLINE = "past_trade_deadline"
+
+
+def load_trade_deadline(league_id: str, season: int) -> str | None:
+    """The configured league's trade deadline (ISO-8601 UTC) for this season, or None when not
+    synced or the league has none. Filtered by league and season like the other
+    `league_settings` readers, so another league's settings never stand in for ours."""
+    with get_db_cursor() as cursor:
+        cursor.execute(
+            "SELECT playoff_settings->>'trade_deadline' FROM league_settings WHERE league_id = %s AND season = %s;",
+            (league_id, season),
+        )
+        row = cursor.fetchone()
+    return (row[0] if row else None) or None
+
+
+def trade_deadline_passed(deadline: str | None, now: datetime | None = None) -> bool:
+    """True only for a parseable deadline before `now`; None or garbage means unknown."""
+    if not deadline:
+        return False
+    try:
+        moment = datetime.fromisoformat(deadline)
+    except ValueError:
+        return False
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment < (now or datetime.now(timezone.utc))
 
 
 def main(argv=None) -> int:
@@ -41,6 +72,15 @@ def main(argv=None) -> int:
         parser.error("--league-id is required (or set the ESPN_LEAGUE_ID env var)")
     if not args.team_id:
         parser.error("--team-id is required (or set the ESPN_TEAM_ID env var)")
+    try:
+        deadline = load_trade_deadline(args.league_id, args.season)
+    except Exception:
+        logger.exception("Unable to read the trade deadline; generating candidates without the check")
+        deadline = None
+    if trade_deadline_passed(deadline):
+        logger.info(f"The trade deadline ({deadline}) has passed; no trade candidates to generate.")
+        run_log_service.add_summary(skipped=PAST_TRADE_DEADLINE, trade_deadline=deadline)
+        return 0
     week = args.week
     if week is None:
         try:
