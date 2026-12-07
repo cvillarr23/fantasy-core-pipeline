@@ -1,10 +1,22 @@
+from datetime import datetime, timezone
 from unittest.mock import patch
+
+import pytest
 
 from src.jobs import trade_candidates as job
 from src.nfl_schedule import WeekResolutionError
 from src.services.trade_context_service import TradeContextUnavailable
 
 ARGS = ["--league-id", "123", "--team-id", "1", "--season", "2026"]
+DEADLINE = "2026-12-02T17:00:00+00:00"
+
+
+@pytest.fixture(autouse=True)
+def no_trade_deadline():
+    with patch.object(job, "load_trade_deadline", return_value=None) as load:
+        yield load
+
+
 COUNTS = {
     "enumerated": 900, "prefiltered": 120, "scored": 120, "proposable": 7,
     "needs_drop": 30, "one_sided": 83, "teams": [],
@@ -54,3 +66,50 @@ def test_job_fails_without_writing_when_the_trade_context_is_unavailable():
          patch.object(job, "store_run") as store:
         assert job.main(ARGS) == 1
     store.assert_not_called()
+
+
+def test_job_skips_without_generating_once_the_trade_deadline_has_passed(no_trade_deadline):
+    no_trade_deadline.return_value = DEADLINE
+    with patch.object(job, "resolve_upcoming_week") as resolve, \
+         patch.object(job, "generate_trade_candidates") as generate, \
+         patch.object(job, "store_run") as store, \
+         patch.object(job.run_log_service, "add_summary") as summary:
+        assert job.main(ARGS) == 0
+    no_trade_deadline.assert_called_once_with("123", 2026)
+    resolve.assert_not_called()
+    generate.assert_not_called()
+    store.assert_not_called()
+    summary.assert_called_once_with(skipped="past_trade_deadline", trade_deadline=DEADLINE)
+
+
+def test_job_generates_as_before_when_the_trade_deadline_is_ahead(no_trade_deadline):
+    no_trade_deadline.return_value = "2999-12-02T17:00:00+00:00"
+    with patch.object(job, "resolve_upcoming_week", return_value=7), \
+         patch.object(job, "generate_trade_candidates", return_value=({}, [], COUNTS)) as generate, \
+         patch.object(job, "store_run", return_value=("run-1", None)):
+        assert job.main(ARGS) == 0
+    generate.assert_called_once()
+
+
+def test_job_generates_as_before_without_a_trade_deadline():
+    with patch.object(job, "resolve_upcoming_week", return_value=7), \
+         patch.object(job, "generate_trade_candidates", return_value=({}, [], COUNTS)) as generate, \
+         patch.object(job, "store_run", return_value=("run-1", None)):
+        assert job.main(ARGS) == 0
+    generate.assert_called_once()
+
+
+def test_job_generates_as_before_when_the_trade_deadline_cannot_be_read(no_trade_deadline):
+    no_trade_deadline.side_effect = RuntimeError("db down")
+    with patch.object(job, "resolve_upcoming_week", return_value=7), \
+         patch.object(job, "generate_trade_candidates", return_value=({}, [], COUNTS)) as generate, \
+         patch.object(job, "store_run", return_value=("run-1", None)):
+        assert job.main(ARGS) == 0
+    generate.assert_called_once()
+
+
+@pytest.mark.parametrize("deadline,expected", [
+    (DEADLINE, True), (None, False), ("", False), ("soon", False), ("2999-01-01T00:00:00+00:00", False),
+])
+def test_trade_deadline_passed(deadline, expected):
+    assert job.trade_deadline_passed(deadline, datetime(2026, 12, 7, tzinfo=timezone.utc)) is expected
