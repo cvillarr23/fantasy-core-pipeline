@@ -56,13 +56,35 @@ jobs:
     needs: lint-test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    concurrency:
+      group: publish-image-${{ github.ref }}
+      cancel-in-progress: true
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # A newer commit may have landed while this run was queued or building.
+      # Pushing then would let this older image overwrite `latest`, so skip it.
+      - name: Skip push if a newer commit has landed
+        id: head
+        env:
+          BRANCH: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          current=$(git ls-remote origin "refs/heads/${BRANCH}" | cut -f1)
+          if [ -n "$current" ] && [ "$current" != "$SHA" ]; then
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping image push for ${SHA}: ${BRANCH} head is now ${current}"
+          else
+            echo "superseded=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Docker image metadata
+        if: steps.head.outputs.superseded != 'true'
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -73,6 +95,7 @@ jobs:
             type=sha,format=long
 
       - name: Log in to GHCR
+        if: steps.head.outputs.superseded != 'true'
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           registry: ghcr.io
@@ -80,6 +103,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push
+        if: steps.head.outputs.superseded != 'true'
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -89,6 +113,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
 
       - name: Report published image digest
+        if: steps.head.outputs.superseded != 'true'
         run: |
           echo "Published ghcr.io/${{ github.repository_owner }}/fantasy-core-pipeline digest:"
           echo "${{ steps.build.outputs.digest }}"
