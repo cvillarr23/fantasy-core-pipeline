@@ -1132,3 +1132,18 @@ def test_a_duplicate_chained_claim_does_not_name_a_parent_it_may_not_be_held_on(
     assert response.json()["tracking_id"] == "earlier-claim"
     assert "after_tracking_id" not in response.json()
     publish.assert_not_called()
+
+
+def test_list_actions_selects_manual_verification_flag_in_one_query():
+    cursor = MagicMock()
+    cursor.description = [("id",), ("manual_verification_required",)]
+    cursor.fetchall.return_value = [("a-1", True), ("a-2", False)]
+    from src.services import activity_service
+
+    with patch.object(activity_service, "get_db_cursor", lambda: _fake_db_cursor(cursor)), \
+         patch.object(activity_service, "league_id", return_value="123"):
+        rows = activity_service.list_actions("operator", attention=True)
+
+    assert [r["manual_verification_required"] for r in rows] == [True, False]
+    cursor.execute.assert_called_once()
+    assert "e.stage='manual_verification_required'" in cursor.execute.call_args.args[0]

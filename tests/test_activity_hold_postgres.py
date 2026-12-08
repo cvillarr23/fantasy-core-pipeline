@@ -242,3 +242,16 @@ def test_dependency_list_events_remain_league_scoped_and_preserve_unread(postgre
     assert _listed(child)["unread"] is False
     other_item = next(item for item in activity.list_actions("other-user") if item["id"] == child)
     assert other_item["unread"] is True
+
+
+def test_list_rows_flag_manual_verification_required(postgres):
+    flagged = activity.create_action("trade_response", {"team_id": "8"}, "flagged")
+    plain = activity.create_action("trade_response", {"team_id": "8"}, "plain-row")
+    activity.record_event(flagged, "manual_verification_required")
+    activity.record_event(flagged, "worker_failed", execution="failed", outcome="unknown")
+    activity.record_event(plain, "worker_failed", execution="failed")
+
+    assert _listed(flagged)["manual_verification_required"] is True
+    assert _listed(plain)["manual_verification_required"] is False
+    assert _listed(flagged, attention=True)["manual_verification_required"] is True
+    assert _listed(plain, attention=True)["manual_verification_required"] is False
