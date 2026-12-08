@@ -39,6 +39,8 @@ Each list item includes `events`, containing only dependency events in ascending
 - A `dependency_failed` event also includes `reason`, `parent_execution` and `parent_outcome`.
 - Subsequent worker and status events don't replace the dependency stage.
 
+Every list row, attention or not, also carries `manual_verification_required` (boolean): true when the action has a `manual_verification_required` event, meaning ESPN must be checked by hand even if the action also failed permanently. It comes from the same query as the page, with no per-row lookups.
+
 Clients can display dependency badges and parent links from list data without requesting each claim's detail timeline.
 
 ## Detail endpoint

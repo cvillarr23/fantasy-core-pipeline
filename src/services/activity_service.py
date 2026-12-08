@@ -279,7 +279,9 @@ def list_actions(user, limit=50, offset=0, attention=False):
             """SELECT a.*, (r.read_at IS NULL OR r.read_at<a.updated_at) AS unread,
           COALESCE((SELECT jsonb_agg(to_jsonb(e) ORDER BY e.id) FROM activity_events e
             WHERE e.action_id=a.id AND e.stage IN
-              ('held_for_dependency','dependency_verified','dependency_failed')), '[]'::jsonb) AS events
+              ('held_for_dependency','dependency_verified','dependency_failed')), '[]'::jsonb) AS events,
+          EXISTS (SELECT 1 FROM activity_events e WHERE e.action_id=a.id
+                  AND e.stage='manual_verification_required') AS manual_verification_required
         FROM activity_actions a LEFT JOIN activity_reads r ON r.item_id=a.id AND r.user_id=%s
         LEFT JOIN activity_outbox o ON o.action_id=a.id
         WHERE a.league_id=%s AND (%s=false OR (
