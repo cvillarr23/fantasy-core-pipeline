@@ -52,6 +52,9 @@ jobs:
           ACTIVITY_TEST_DSN: host=127.0.0.1 port=5432 dbname=postgres user=postgres password=activity-test
         run: pytest tests/ -v
 
+      - name: Test publish head check
+        run: bash scripts/test-check-publish-head.sh
+
   build-and-push:
     needs: lint-test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
