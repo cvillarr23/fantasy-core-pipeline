@@ -6,6 +6,7 @@ import pytest
 from src.api.stats import DEFAULT_VORP_LIMIT
 from src.schemas.espn_ownership import EspnOwnership
 from src.services import stats_service
+from src.services.stats_service import ACTUAL_POINTS_SQL
 
 
 @pytest.fixture(autouse=True)
@@ -123,8 +124,25 @@ def test_browse_vorp_supports_actual_points_sort(client):
 
     assert response.status_code == 200
     query, params = cursor.execute.call_args.args
-    assert "ORDER BY s.actual_points DESC NULLS LAST" in query
+    assert f"ORDER BY {ACTUAL_POINTS_SQL} DESC NULLS LAST" in query
     assert params == (DEFAULT_VORP_LIMIT,)
+
+
+def test_browse_vorp_team_falls_back_to_player_team_and_actual_needs_a_synced_score(client):
+    cursor = MagicMock()
+    cursor.fetchall.return_value = []
+
+    with patch("src.services.stats_service.get_db_cursor", lambda: _fake_db_cursor(cursor)):
+        client.get("/v1/stats/vorp")
+
+    query = cursor.execute.call_args.args[0]
+    # s.team (team that week) first, players.team (never null) as the fallback.
+    assert "COALESCE(s.team, p.team) AS team" in query
+    # An unscored projection row is null, not the column's 0.0 default.
+    assert (
+        "CASE WHEN s.actual_points_updated_at IS NOT NULL THEN s.actual_points END AS actual_points"
+        in query
+    )
 
 
 def test_browse_vorp_serializes_null_metrics(client):

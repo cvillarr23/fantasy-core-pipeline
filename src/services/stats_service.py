@@ -8,10 +8,14 @@ from src.database import get_db_cursor
 from src.schemas.stats import VorpSort
 from src.services.espn_ownership import load_espn_ownership
 
+# weekly_stats.actual_points defaults to 0.0, so a projection row would read as a real zero:
+# only a score a sync stamped (actual_points_updated_at) counts.
+ACTUAL_POINTS_SQL = "CASE WHEN s.actual_points_updated_at IS NOT NULL THEN s.actual_points END"
+
 SORT_CLAUSES = {
     VorpSort.vorp: "s.vorp_score DESC NULLS LAST, s.season DESC, s.week DESC, p.name",
     VorpSort.projected_points: "s.projected_points DESC NULLS LAST, s.season DESC, s.week DESC, p.name",
-    VorpSort.actual_points: "s.actual_points DESC NULLS LAST, s.season DESC, s.week DESC, p.name",
+    VorpSort.actual_points: f"{ACTUAL_POINTS_SQL} DESC NULLS LAST, s.season DESC, s.week DESC, p.name",
     VorpSort.week: "s.season, s.week, p.name",
 }
 
@@ -52,8 +56,8 @@ def browse_vorp(
     with get_db_cursor() as cursor:
         cursor.execute(
             f"""
-            SELECT s.player_id, p.name, p.position, s.team, s.season, s.week,
-                   s.projected_points, s.actual_points, s.matchup_coefficient,
+            SELECT s.player_id, p.name, p.position, COALESCE(s.team, p.team) AS team, s.season, s.week,
+                   s.projected_points, {ACTUAL_POINTS_SQL} AS actual_points, s.matchup_coefficient,
                    s.adjusted_projected_points, s.vorp_base, s.scarcity_multiplier,
                    s.defense_matchup_multiplier, s.vorp_score
             FROM weekly_stats s
