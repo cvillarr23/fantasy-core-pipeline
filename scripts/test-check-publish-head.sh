@@ -2,6 +2,8 @@
 # Exercises check-publish-head.sh against a local bare origin for both orders in
 # which two back-to-back merges can start their publish jobs.
 set -euo pipefail
+# The check writes to $GITHUB_OUTPUT when set (as in Actions); the test reads stdout.
+unset GITHUB_OUTPUT
 
 here=$(cd "$(dirname "$0")" && pwd)
 check="$here/check-publish-head.sh"
