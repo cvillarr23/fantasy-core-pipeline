@@ -1,13 +1,19 @@
 """League-scored ESPN read models. Never substitute VORP for fantasy points."""
 
 import json
+import logging
 import os
 import time
 from datetime import datetime, timezone
 from espn_api.football.constant import POSITION_MAP, PRO_TEAM_MAP
 from src.ingestion.sync_league import build_league, fetch_raw_league_data
 from src.espn_positions import DEFAULT_POSITIONS
+from src.database import get_db_cursor
+from src.services.espn_ownership import load_espn_ownership
+from src.services.matchup_service import _headshot_url, _load_consensus_projections_by_espn_id
 from src.services.read_cache import cached, league_key
+
+logger = logging.getLogger(__name__)
 
 
 LEADER_FETCH_BUDGET_SECONDS = 12
@@ -307,6 +313,52 @@ def solve_points(players, slots, week, current):
     )
 
 
+def load_move_market(espn_ids, season, weeks):
+    """(ownership, consensus), each {week: {espn_id: ...}}: ESPN's market signal as of the week
+    and the stored ESPN+Sleeper consensus projection (the matchup roster's source). Both tables
+    are keyed by internal player_id, so ids go through players.espn_id only. Display-only: a
+    read failure leaves every field null instead of failing the preview."""
+    ids = sorted(set(espn_ids))
+    try:
+        with get_db_cursor() as cursor:
+            cursor.execute(
+                "SELECT espn_id, player_id FROM players WHERE espn_id = ANY(%s);", (ids,)
+            )
+            player_id_by_espn = {str(e): pid for e, pid in cursor.fetchall()}
+            espn_by_player = {pid: e for e, pid in player_id_by_espn.items()}
+            ownership = {}
+            for week in weeks:
+                found = load_espn_ownership(cursor, list(player_id_by_espn.values()), season, week)
+                ownership[week] = {espn_by_player[pid]: o for pid, o in found.items()}
+        consensus = {
+            week: {
+                e: v["projected_points"]
+                for e, v in _load_consensus_projections_by_espn_id(ids, season, week).items()
+            }
+            for week in weeks
+        }
+        return ownership, consensus
+    except Exception as exc:
+        logger.warning(f"Move preview without projections or market data for Season {season}: {exc}")
+        return {}, {}
+
+
+def annotate_players(shaped, week, ownership, consensus, cards, current):
+    """Adds projected_points, espn and headshot_url to shape_player dicts in place. A player with
+    no stored consensus keeps ESPN's published projection, as the matchup roster does; no
+    number at all stays None, never 0.0."""
+    for line in shaped:
+        espn_id = line["espn_id"]
+        points = consensus.get(week, {}).get(espn_id)
+        if points is None and espn_id in cards:
+            value, source = point_projection(cards[espn_id], week, current)
+            points = value if source == "Published projection" else None
+        line["projected_points"] = points
+        line["espn"] = ownership.get(week, {}).get(espn_id)
+        line["headshot_url"] = _headshot_url(espn_id)
+    return shaped
+
+
 def move_preview(payload):
     incoming = payload.incoming_espn_ids
     outgoing = payload.outgoing_espn_ids
@@ -361,8 +413,14 @@ def move_preview(payload):
         warnings.append(
             "Roster size increases. Confirm available roster capacity before submitting."
         )
+    week_range = range(payload.start_week, payload.end_week + 1)
+    ownership, consensus = load_move_market(by_id.keys(), payload.season, week_range)
+
+    def annotate(shaped, week):
+        return annotate_players(shaped, week, ownership, consensus, by_id, league.current_week)
+
     weeks = []
-    for week in range(payload.start_week, payload.end_week + 1):
+    for week in week_range:
         b, bl, bs = solve_points(before, slots, week, league.current_week)
         a, al, asource = solve_points(after, slots, week, league.current_week)
         weeks.append(
@@ -371,8 +429,8 @@ def move_preview(payload):
                 "before": b,
                 "after": a,
                 "delta": None if a is None or b is None else a - b,
-                "before_lineup": bl,
-                "after_lineup": al,
+                "before_lineup": annotate(bl, week),
+                "after_lineup": annotate(al, week),
                 "source": bs if bs == asource else f"{bs}; {asource}",
             }
         )
@@ -382,10 +440,10 @@ def move_preview(payload):
         if byes and asource == "Incomplete eligible lineup":
             warnings.append(f"Week {week}: byes leave a starting slot unfillable after this move.")
     return {
-        "before": [shape_player(p) for p in before],
-        "after": [shape_player(p) for p in after],
-        "incoming": [shape_player(by_id[p]) for p in incoming],
-        "outgoing": [shape_player(by_id[p]) for p in outgoing],
+        "before": annotate([shape_player(p) for p in before], payload.start_week),
+        "after": annotate([shape_player(p) for p in after], payload.start_week),
+        "incoming": annotate([shape_player(by_id[p]) for p in incoming], payload.start_week),
+        "outgoing": annotate([shape_player(by_id[p]) for p in outgoing], payload.start_week),
         "weeks": weeks,
         "warnings": warnings,
         "updated_at": stamp(),
