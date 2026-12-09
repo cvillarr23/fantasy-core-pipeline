@@ -249,3 +249,67 @@ def test_move_preview_warns_when_byes_leave_a_slot_unfillable(monkeypatch):
         result = dashboard.move_preview(payload)
     assert "Week 6: byes leave a starting slot unfillable after this move." in result["warnings"]
     assert {p["espn_id"]: p["bye_week"] for p in result["after"]} == {"1": None, "3": None}
+
+
+def _preview_payload(start=5, end=6):
+    return SimpleNamespace(
+        kind="waiver", season=2026, start_week=start, end_week=end,
+        incoming_espn_ids=["3"], outgoing_espn_ids=["2"],
+    )
+
+
+def _run_preview(monkeypatch, market, payload=None, week_six_points=None):
+    monkeypatch.setenv("ESPN_TEAM_ID", "8")
+    cards = [espn_card(1, pts=12), espn_card(2, pts=6), espn_card(3, pts=20)]
+    if week_six_points is not None:
+        for c in cards:
+            c.stats[6] = {"projected_points": week_six_points + c.playerId}  # 3 wins the slot
+    raw = {"settings": {"rosterSettings": {"lineupSlotCounts": {"2": 1, "20": 2}}}}
+    with (
+        patch.object(dashboard, "build_league", return_value=preview_league(cards, [1, 2])),
+        patch.object(dashboard, "fetch_raw_league_data", return_value=raw),
+        patch.object(dashboard, "load_move_market", return_value=market),
+    ):
+        return dashboard.move_preview(payload or _preview_payload(end=5))
+
+
+def test_move_preview_players_carry_projection_market_and_headshot(monkeypatch):
+    own = {"pos_rank": 4}
+    market = ({5: {"3": own}}, {5: {"3": 18.5}})
+    result = _run_preview(monkeypatch, market)
+    incoming = result["incoming"][0]
+    assert incoming["projected_points"] == 18.5  # stored consensus beats the card's 20
+    assert incoming["espn"] == own
+    assert incoming["headshot_url"].endswith("/3.png")
+    # No consensus row: the card's published projection, as on the matchup roster.
+    assert result["before"][0]["projected_points"] == 12
+    assert result["before"][0]["espn"] is None
+    lineup = result["weeks"][0]["after_lineup"][0]
+    assert lineup["espn_id"] == "3" and lineup["projected_points"] == 18.5
+
+
+def test_move_preview_lineups_use_each_weeks_own_projection(monkeypatch):
+    market = ({}, {5: {"3": 18.0}, 6: {"3": 9.0}})
+    result = _run_preview(monkeypatch, market, _preview_payload(5, 6), week_six_points=7)
+    by_week = {
+        w["week"]: next(p["projected_points"] for p in w["after_lineup"] if p["espn_id"] == "3")
+        for w in result["weeks"]
+    }
+    assert by_week == {5: 18.0, 6: 9.0}
+    assert result["incoming"][0]["projected_points"] == 18.0  # roster lists use start_week
+
+
+def test_move_preview_market_failure_keeps_preview_and_leaves_fields_null(monkeypatch):
+    monkeypatch.setenv("ESPN_TEAM_ID", "8")
+    cards = [espn_card(1, pts=12), espn_card(2, pts=6), espn_card(3, pts=20)]
+    for c in cards:
+        c.stats = {}  # no published projection either
+    raw = {"settings": {"rosterSettings": {"lineupSlotCounts": {"2": 1, "20": 2}}}}
+    with (
+        patch.object(dashboard, "build_league", return_value=preview_league(cards, [1, 2])),
+        patch.object(dashboard, "fetch_raw_league_data", return_value=raw),
+        patch.object(dashboard, "get_db_cursor", side_effect=RuntimeError("db down")),
+    ):
+        result = dashboard.move_preview(_preview_payload(end=5))
+    assert result["incoming"][0]["projected_points"] is None  # a dash, never 0.0
+    assert result["incoming"][0]["espn"] is None
