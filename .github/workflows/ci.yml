@@ -52,13 +52,13 @@ jobs:
           ACTIVITY_TEST_DSN: host=127.0.0.1 port=5432 dbname=postgres user=postgres password=activity-test
         run: pytest tests/ -v
 
+      - name: Test publish head check
+        run: bash scripts/test-check-publish-head.sh
+
   build-and-push:
     needs: lint-test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    concurrency:
-      group: publish-image-${{ github.ref }}
-      cancel-in-progress: true
     permissions:
       contents: read
       packages: write
@@ -67,24 +67,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      # A newer commit may have landed while this run was queued or building.
-      # Pushing then would let this older image overwrite `latest`, so skip it.
-      - name: Skip push if a newer commit has landed
-        id: head
-        env:
-          BRANCH: ${{ github.ref_name }}
-          SHA: ${{ github.sha }}
-        run: |
-          current=$(git ls-remote origin "refs/heads/${BRANCH}" | cut -f1)
-          if [ -n "$current" ] && [ "$current" != "$SHA" ]; then
-            echo "superseded=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping image push for ${SHA}: ${BRANCH} head is now ${current}"
-          else
-            echo "superseded=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Docker image metadata
-        if: steps.head.outputs.superseded != 'true'
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -95,12 +78,27 @@ jobs:
             type=sha,format=long
 
       - name: Log in to GHCR
-        if: steps.head.outputs.superseded != 'true'
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Build first without pushing; the push step below reuses these layers.
+      - name: Build image (not pushed)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      # A newer commit may have landed while this run was queued or building.
+      # Checking only now, right before the push, keeps the window to seconds,
+      # and a newer commit's own run always pushes after this check.
+      - name: Skip push if a newer commit has landed
+        id: head
+        run: scripts/check-publish-head.sh "${{ github.ref_name }}" "${{ github.sha }}"
 
       - name: Build and push
         if: steps.head.outputs.superseded != 'true'
