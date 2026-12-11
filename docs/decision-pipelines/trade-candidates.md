@@ -88,7 +88,7 @@ The reason codes are the worker's own `eligibilityReasons`, so a `proposable` ca
 | `team_counts[]` | Per counterparty: `proposable`, `needs_drop` and `one_sided`, over the whole run, ignoring filters |
 | `items[].counterparty` | `{team_id, name}` |
 | `items[].receive`, `items[].send` | Players: `espn_id`, `player_id`, `name`, `position`, `nfl_team`, `vorp` (as-of-week), `nfl_bye_week` |
-| `items[].final_score`, `our_lineup_gain`, `our_weighted_gain`, `counterparty_lineup_change`, `counterparty_weighted_benefit`, `our_schedule_adjustment` | Final score, G, G*, I and C* from the [trade score](trade-scoring.md#how-are-g-c-and-the-final-score-calculated), plus the schedule adjustment G* − G |
+| `items[].final_score`, `our_lineup_gain`, `our_weighted_gain`, `counterparty_lineup_change`, `counterparty_weighted_benefit`, `our_schedule_adjustment` | Final score, G, G*, I and C* from the [trade score](trade-scoring.md#how-are-g-c-r-and-the-final-score-calculated), plus the schedule adjustment G* − G |
 | `items[].scored_weeks`, `horizon_weeks`, `complete_horizon` | Horizon coverage |
 | `items[].bye_coverage` | Each side's bye-crunch weeks, before and after |
 | `items[].acceptance_likelihood`, `expected_score`, `acceptance` | The score's [acceptance estimate](trade-scoring.md#how-likely-is-the-counterparty-to-accept), `final_score` × that likelihood, and the full estimate. Null on rows stored before it existed. It ranks only; it never changes `status`. |
