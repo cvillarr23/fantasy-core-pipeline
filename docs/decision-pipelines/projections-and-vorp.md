@@ -60,15 +60,15 @@ The resolver chooses the earliest regular-season week with an unfinished game. A
 
 ## Which projection does VORP use?
 
-`projected_points` is the consensus (#462): the mean of the non-null `espn_projected_points` and `sleeper_projected_points` (`src/projection_consensus.py`). Each sync writes only its own source column, then recomputes `projected_points` in the same transaction. Everything downstream reads `projected_points`, so VORP, the lineup solver, waivers, trade scoring and the roster/matchup pages all see the same number.
+`projected_points` is the consensus: the mean of the non-null `espn_projected_points` and `sleeper_projected_points` (`src/projection_consensus.py`). Each sync writes only its own source column, then recomputes `projected_points` in the same transaction. Everything downstream reads `projected_points`, so VORP, the lineup solver, waivers, trade scoring and the roster/matchup pages all see the same number.
 
 | Situation | `projected_points` |
 | --- | --- |
 | Both sources | Their mean |
 | Sleeper only (the ESPN sync hasn't run or failed, or ESPN didn't return the player) | Sleeper's value |
-| Sleeper lists the player without a number | 0.0, as before #462; both sources are NULL |
+| Sleeper lists the player without a number | 0.0; both sources are NULL |
 | ESPN only (K and D/ST) | ESPN's value |
-| Neither source (rows from before #462, metrics-only and backtest rows) | Left as it was |
+| Neither source (older rows, metrics-only and backtest rows) | Left as it was |
 
 `sync_espn_projections` only updates rows with a Sleeper value (`sleeper_projected_points IS NOT NULL`). It never inserts one, so which players have a row (and "no row means bye") stays Sleeper's call, and the free-agent replacement pool doesn't grow. A player ESPN doesn't project that week, or whose team is on bye per the NFL schedule, gets `espn_projected_points = NULL` and falls back to Sleeper. Players are matched by `players.espn_id` only.
 
@@ -102,7 +102,7 @@ vorp_score = vorp_score + |vorp_score| × (market_multiplier − 1)
 | Missing/degenerate signal | Contribute 0 for null, fewer than two observations or zero standard deviation |
 | Usage shares | Excluded because projections already include usage |
 | Scarcity eligibility | Only unrostered players with positive base VORP; everyone else uses 1.0 |
-| `w` | `ESPN_MARKET_WEIGHT`, default `0.0` in code. At 0 the market step is skipped and `vorp_score` is unchanged. Production sets `0.2` in fantasy-infra's `fantasy-league-config`, chosen by `market_weight_sweep` over 2023-2025 (#398); TODO(#410): recheck against real ESPN snapshots |
+| `w` | `ESPN_MARKET_WEIGHT`, default `0.0` in code. At 0 the market step is skipped and `vorp_score` is unchanged. A deployment sets it through its league configuration. `market_weight_sweep` backtests candidate weights over past seasons |
 | `start_pctile` | The market score ranked within position (ties averaged), scaled to 0..1; 0.5 when a position has one known value |
 | Market score, live (`espn`) | ESPN `percent_started`: each player's latest `espn_player_ownership` week at or before the target week, same season |
 | Market score, backtest (`ecr`) | Negated FantasyPros weekly positional ECR (rank 1 scores highest) from the latest `fp_weekly_ecr` scrape week at or before the target week. Both sources share one percentile function |

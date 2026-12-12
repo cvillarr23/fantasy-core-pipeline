@@ -1,6 +1,6 @@
 ---
 title: Read-only access
-description: The grafana_reader Postgres role used for dashboards and debugging, what it can see, and example queries.
+description: Connect with the read-only grafana_reader Postgres role to inspect data safely, and fix the common connection errors.
 sidebar_position: 4
 ---
 
@@ -22,43 +22,59 @@ The grant is for the whole schema. That includes `activity_actions.payload`, `ex
 
 ## Where does the role come from?
 
+Core doesn't create the role. Your deployment provisions it once, as the admin role, and its password lives in your `<secret-store>`. The reference deployment, `fantasy-infra`, does this with a one-off Job that is safe to re-run: each run sets the password to the current secret value.
+
 ```mermaid
 flowchart LR
-    OB[(OpenBao<br/>secret/fantasy/postgres-readonly)] -->|ExternalSecret| K[readonly-database-credentials]
-    K --> J[postgres-readonly-role-init Job]
+    S[(Secret store)] -->|password| J[Role-init Job]
     J -->|CREATE ROLE + GRANT SELECT| PG[(Postgres)]
-    OB --> G[Grafana datasource]
+    S --> G[Grafana datasource]
     G -->|grafana_reader| PG
 ```
-
-The role is defined in `fantasy-infra`, not in this repo: `base/databases/postgres-readonly-role-job.yaml`. The Job runs once as `bot_admin` and is safe to re-run; it sets the password to the current OpenBao value each time.
 
 | Item | Value |
 |---|---|
 | Role | `grafana_reader` |
 | Database | `fantasy_football` |
-| Password | OpenBao key `fantasy/postgres-readonly`, property `readonly-password` |
-| Provisioned by | `fantasy-infra`, `base/databases/postgres-readonly-role-job.yaml` |
-| Consumed by | Grafana datasource `FantasyFootballDB` in `homelab-deployment` |
+| Password | A key in `<secret-store>`; the path depends on your deployment |
+| Consumed by | The Grafana `FantasyFootballDB` datasource |
 
 ## How do I connect for debugging?
 
-<details>
-<summary>Open a psql session from your machine</summary>
+You need network access to the Postgres service, such as a port-forward into `<namespace>` on `<cluster>`.
 
-You need a way to reach the database host, such as a port-forward to the Postgres service. Then read the password from OpenBao (see the `bao-login` workflow) and connect:
+1. Read the password from `<secret-store>` into your shell. Don't put it on the command line or in a file:
 
-```bash
-export PGPASSWORD="$(bao kv get -field=readonly-password secret/fantasy/postgres-readonly)"
-psql -h <db-host> -U grafana_reader -d fantasy_football
-```
+   ```bash
+   export PGPASSWORD="<read-only-password>"
+   ```
 
-Replace `<db-host>` with the Postgres host or your forwarded `localhost`. Don't put the password on the command line or in a file.
-</details>
+2. Connect, replacing `<db-host>` with the Postgres host or your forwarded `localhost`:
+
+   ```bash
+   psql -h <db-host> -U grafana_reader -d fantasy_football
+   ```
+
+3. Verify the role is read-only:
+
+   ```sql
+   SELECT current_user, has_table_privilege('players', 'INSERT');
+   ```
+
+   The result is `grafana_reader` and `false`. If `INSERT` is `true`, you're connected as the wrong role, so disconnect.
+
+## What if it doesn't work?
+
+| Symptom | Meaning | Check | Fix |
+|---|---|---|---|
+| `password authentication failed` | The password doesn't match the one the role was set with | Compare the password in `<secret-store>` with the Job's last run | Re-run the role-init Job so it resets the password to the stored value, then reconnect |
+| `permission denied for table <name>` | The table was created before the default privilege existed | `\dp <name>` as an admin shows no `grafana_reader` grant | As the admin role, run `GRANT SELECT ON <name> TO grafana_reader;`, or re-run the Job |
+| `role "grafana_reader" does not exist` | The Job never ran against this database | `\du` as an admin | Run the role-init Job |
+| Connection times out | No route to the database | `<db-host>` and your port-forward | Restart the forward, then connect again |
 
 ## What can I query?
 
-Dashboards in `fantasy-infra` (`base/core-pipeline/*-dashboard.yaml`) read from these tables.
+The reference dashboards read from these tables.
 
 | Dashboard | Main tables |
 |---|---|

@@ -394,16 +394,13 @@ remain blocked.
 
 Any production write needs explicit operator authorization.
 
-Worker follow-up: [counter thread linkage](https://github.com/cvillarr23/fantasy-browser-worker/issues/154).
-
 The worker claims an offer atomically under the same `trade-inbox` lock (then the
 decision-key lock), re-checking the stored entry. It reconciles an existing claim
 by reading ESPN back before any fresh-offer check, and treats the same four
 response statuses as blocking. The response flag remains off.
 
 Tests mock both storage and AMQP; never probe decision/counter endpoints on the
-deployed stack. Hash fixtures were generated from worker `origin/main` at
-`6e8b3e45c889213879639712e67f2866630277c5`.
+deployed stack. Hash fixtures come from the worker's `computeOfferKey` and must match it.
 
 </details>
 

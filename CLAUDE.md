@@ -135,7 +135,7 @@
   (`IncomingEvaluation`) is the worker's full score request and response, display-only:
   it is null unless it validates and matches the offer fingerprint, the row's teams and
   sides, and the `score` summary's timestamp, version, week and final score. See
-  `docs/trade-inbox-api.md` for recovery and the worker contract.
+  `docs/decision-pipelines/incoming-trade-api.md` for recovery and the worker contract.
 - Player payloads carry `espn: EspnOwnership | None` (`src/schemas/espn_ownership.py`), ESPN's market
   signal. A service collects its player ids and calls `espn_ownership.load_espn_ownership` once (latest
   row at or before the week, same season), never per player; no row means `null`. It is display-only,

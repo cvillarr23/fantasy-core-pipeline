@@ -100,9 +100,9 @@ is `trade-submit`.
 | The next scan replaces the offer | `skipped` / `superseded` (the worker, with the offer's retirement) | `dismissed` (`replaced_by_scan`) |
 | Past `expires_at` | `skipped` / `expired` (the scheduler's sweep) | `dismissed`, `dismissed_by: "expired"`, in the same transaction |
 
-An offer with no approval run (staged before approval runs existed, or by a scan run outside
-the launcher, which has no `RUN_ID`) is approved and dismissed as before, and its send is
-started directly (the *legacy* rows below).
+An offer with no approval run (staged by a scan run outside the launcher, which has no
+`RUN_ID`) is approved and dismissed without one, and its send is started directly (the
+*legacy* rows below).
 
 ## What happens when you approve?
 
@@ -157,6 +157,18 @@ pointed at the new key before it is approved. The approved payload contains the 
 `offer_key` is that new key.
 An existing offer under the edited key returns 409 rather than merging histories.
 
+## How do you list and recover offers?
+
+`GET /v1/trade/offers?status=awaiting_approval` lists staged offers, newest first. It also accepts `league_id`, `season`, `limit` (1–200, default 50) and `offset`. Player names resolve through `players.espn_id`; an unknown player keeps its ESPN id and a null name. The exact manager message is shown, and pod-local screenshots are not served.
+
+Each offer carries `evaluation`, the score evidence the worker stored with a generated proposal. It is `null` for counters, manual offers and offers staged before the worker stored it. It is also `null`, with a logged warning, when the stored version is unknown or the payload is invalid, so one bad row never breaks the list. The evaluation is advisory: it is not part of `offer_key`, is not checked on approval and is never sent to the worker.
+
+| Symptom | Meaning | What to do |
+| --- | --- | --- |
+| Approval request timed out or failed | The claim may or may not have committed | Read the offer back and compare its tracking id with the `trade-submit` run, the worker's `submitting` and `submitted` rows and, if needed, ESPN's pending trades. Don't republish because a request failed |
+| Offer stays `approval_pending` | The claim committed but no run is confirmed | Approve again to resume the claim. The run's dedupe key keeps it to one send |
+| Unknown whether the offer was sent | Outcome is not established | Keep it blocked. Only an operator who has shown that nothing was queued or sent may release a claim. No recovery endpoint exists |
+
 ## How is an offer resolved?
 
 Core cannot see ESPN, so the worker reports the end state of a sent offer with `POST /v1/trade/offers/{offer_key}/resolution` (`X-API-Key` required):
@@ -190,8 +202,7 @@ A busy edited-key lock still returns retryable 409 when a new run is needed.
 If a later scan stages the original key again, its live staged row takes precedence over
 the historical redirect and can be approved independently.
 
-The 1000-character limit is a fallback pending the ESPN request capture in
-[fantasy-browser-worker#124](https://github.com/cvillarr23/fantasy-browser-worker/issues/124).
+Core caps an edited message at 1000 characters, a conservative limit it enforces itself.
 Blank or oversized text returns 422 before changing any rows.
 
 :::warning[An approved receipt is a queued run, not an ESPN send]

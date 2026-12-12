@@ -39,7 +39,7 @@ Source evidence reports `metric_source`, `source_mode`, `source_season`, `source
 
 ## Can it run mid-week?
 
-Yes. Runs can happen on any day of the week, not only Tuesday (fantasy-infra#248). The
+Yes. Runs can happen on any day of the week, not only Tuesday. The
 optimizer first resyncs `league_rosters` from ESPN (`sync_rosters`). If that sync fails, the
 run fails: it never acts on a stale roster. ESPN locks each player at his own game's kickoff,
 so `evaluate_lineup` reads kickoffs from the nflverse schedule (`gameday` + `gametime`,

@@ -76,6 +76,15 @@ The legacy Redis `rumor_action:last_processed_id` initializes the first team che
 | Different season/week | Drop prepared action rather than replay |
 | Saved IR + add | Recheck `AUTO_PUBLISH_IR_MOVES` at delivery |
 
+| Drop reason | Cause |
+| --- | --- |
+| `retry_limit_exceeded` | Three exhausted publisher calls. Internal HTTP attempts count as one call |
+| `lineup_retry_window_expired` | A lineup action that stayed ambiguous past its window; it is not replayed |
+| `waiver_retry_window_expired` | A waiver action past its 24-hour window |
+| `decision_week_expired` | A prepared action from a different season or week |
+
+Any invocation that drops work still fails, and its `JOB_NAME` is recorded as failed so other pods of that Job can't report an empty success. Later Jobs proceed. Pending actions are still retried after a Job has failed permanently. Failed-job markers expire after seven days. A signal for a player with a pending prepared waiver is covered by that action and queues no second copy. A new bench-watch signal waits behind any pending lineup action and stays behind the watermark until a later run can evaluate it. Missing ESPN identities are deliberate drops.
+
 Terminal failures retain reasons in execution evidence. Completed checkpoint entries can be pruned below the watermark.
 
 ## How do you inspect the outcome?
