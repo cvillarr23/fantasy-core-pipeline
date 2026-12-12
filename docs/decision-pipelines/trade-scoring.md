@@ -111,10 +111,24 @@ A missing input adds 0 and is named in `unavailable_inputs` (`offer_history`, `n
 | Neither team has usable week metrics | Unscored week |
 | Unsupported starter slot or unfillable lineup | Unscored week |
 | Traded player's confirmed NFL bye | Legitimate exclusion |
-| As-of-week ESPN `OUT`, `INJURY_RESERVE` or IR slot | Legitimate exclusion; future weeks do not assume the status persists |
+| Injured player not available that week | Legitimate exclusion; see [How do injuries change a week?](#how-do-injuries-change-a-week) |
 | Missing metrics and unreadable NFL schedule | Cannot confirm a bye |
 | Missing untraded-player metrics/mapping/position | Omit player; record `partial_roster_weeks` if the week still scores |
 | Unfillable K/D-ST on either side | Hold slot on both sides to avoid artificial gains |
+
+## How do injuries change a week?
+
+Injuries change each week's lineup inputs, not the score formula. The rules live in `src/injury_timeline.py`. ESPN's live fantasy `injuryStatus` decides a player's status. ESPN's public injuries feed (`sync_injuries`, table `player_injuries`) adds only the expected return date, which maps to the first week whose game for his NFL team falls on or after it, so a bye is skipped.
+
+| Situation | Treatment |
+| --- | --- |
+| No `player_injuries` row for the player, or the NFL schedule can't be read | Old rule: out only in the as-of week if ESPN says `OUT` or `INJURY_RESERVE` |
+| `OUT`, `INJURY_RESERVE`, suspended or in an IR slot, with a return week | Sits the as-of week and every week before the return week |
+| `INJURY_RESERVE` with no return date | Sits the whole horizon, but counts in the rest-of-season weeks |
+| Plain `OUT` with no return date | Back the next week |
+| `QUESTIONABLE` or `DOUBTFUL` | As-of week only: a positive VORP is scaled by 0.75 or 0.25. A negative VORP is never raised |
+
+Each scored week lists its `injury_adjustments`. `injuries` gives every traded player's status, return date, `expected_return_week` and `weeks_out`. Bye outlooks on the roster, chat, MCP and waiver pages ignore injury timelines.
 
 ## How should you read incomplete scores?
 

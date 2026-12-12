@@ -219,5 +219,5 @@ An event that lands after its window's run has read its data starts nothing. It 
 
 - [API reference](./api-reference.md): which endpoints publish and which need an API key.
 - [Activity submissions](./activity-api.md): reading an action's delivery and verification state.
-- [Incoming trade inbox API](./trade-inbox-api.md): the trade message contracts and recovery.
+- [Incoming trade inbox API](./decision-pipelines/incoming-trade-api.md): the trade message contracts and recovery.
 - [ESPN reverse engineering notes](/worker/espn-reverse-engineering): how the worker acts on these messages.

@@ -259,5 +259,5 @@ Probe result (2026 league, read-only, matchup period 11 live): ESPN's raw `mMatc
 ## Related
 
 - [Activity submissions](./activity-api.md): how to read an action's delivery and verification state.
-- [Incoming trade inbox API](./trade-inbox-api.md): the full contract for the `/v1/trade/incoming` routes.
+- [Incoming trade inbox API](./decision-pipelines/incoming-trade-api.md): the full contract for the `/v1/trade/incoming` routes.
 - [Queue publishing](./queue-publishing.md): queue names, payloads and idempotency keys.

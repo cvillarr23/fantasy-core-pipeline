@@ -265,7 +265,7 @@ Which fields exist depends on `transaction_type`.
 | `trade_inbox` | Worker refresh; core adds `triage`. | `espn_transaction_id`, `fingerprint`, `proposing_team_id`, `our_team_id`, `send_espn_ids`, `receive_espn_ids`, `proposed_date`, `expiration_date`, `comment`. Optional: `thread_root_id`, `score`, `evaluation`, `triage`, `our_counter`. |
 | `trade_response` | Worker | `espn_transaction_id`, `action`, `decision_key`. |
 
-`triage` is `{state, by?, at?, snooze_until?}`, where `state` is `dismissed` or `snoozed`. Field-level detail for the inbox is in [Incoming trade inbox API](./trade-inbox-api.md).
+`triage` is `{state, by?, at?, snooze_until?}`, where `state` is `dismissed` or `snoozed`. Field-level detail for the inbox is in [Incoming trade inbox API](./decision-pipelines/incoming-trade-api.md).
 
 ### `execution_log.outcome_details`
 
@@ -317,7 +317,7 @@ Stored under `incoming_publications`, an object keyed by the publication key (th
 | `payload` | The message published, minus `traceparent`. |
 | `publish_error` | Set when `failed_before_publish`. |
 
-Recovery rules are in [Incoming trade inbox API](./trade-inbox-api.md).
+Recovery rules are in [Incoming trade inbox API](./decision-pipelines/incoming-trade-api.md).
 </details>
 
 <details>
@@ -362,6 +362,22 @@ The column is `inputs`, but request payloads call the same object `decision_inpu
 | `run_log.end_reason` | Why a run ended without running or early. Scheduler values: `paused` (a slot or chain step while its job or chain is paused), `chain_step` (a standalone slot on a day a chain run covers that job), `dependency_failed` (a chain step whose `on: success` parent didn't succeed), `max_duration` (chain steps not started in time, and the chain root's `timeout`), `publish_failed` and `unknown_chain` (chain roots). Launcher admission: `chain_ended` (a queued chain step whose root is no longer `running`, cancelled or past `max_duration`). Leader takeover: `launcher_lost` (an inline run still `running` when a new launcher took the Lease; its process died with the previous leader). |
 | `run_log.summary` | Always: `log_tail` (the run's last 50 INFO+ log lines, library noise excluded), `warnings`, `errors` and `last_message`. Jobs add their own counters and an optional one-line `headline`, such as the rumor syncer's `fetched`/`new`/`per_source` or the rumor action trigger's `RunOutcome` details. |
 | `run_log.summary.resources` | Launcher runs only, written by the run itself as it finishes: `run_scope` in core (`src/run_usage.py`) and the browser worker's `db/run_log.js` for node jobs. A pod run reads its container's cgroup v2 (`source: "cgroup"`): `cpu_seconds`, `cpu_throttled_seconds`, `peak_memory_bytes` (`memory.peak`) and `limits` (`cpu_cores`, `memory_bytes`, null when unlimited). An inline run, or a pod without cgroup v2, uses `getrusage` (`source: "rusage"`: CPU and peak memory only). Every record also has `attempt` and `wall_seconds`. A run killed by its limit or deadline records nothing. `GET /v1/jobs/resource-suggestions` suggests catalog `resources` from successful pod runs. |
+
+## Design notes
+
+### Which id does each table store?
+
+`raw_signals`, `rumor_signals`, `execution_log` and `bot_decisions` store the internal `players.player_id` (Sleeper's id), never an ESPN id. Translate through `players.espn_id` before you forward one into an ESPN-only field, such as the worker's lineup or waiver player ids. The two spaces collide numerically, so a mix-up is silent downstream. The API's `_reject_internal_player_id` check exists to catch it, and returns 422.
+
+### How is `rumor_signals` shaped?
+
+| Choice | Why |
+|---|---|
+| No `CHECK` constraints on `sentiment` or `suggested_action` | The worker's digest bot validates its own output, as `raw_signals` leaves interpretation out of the schema |
+| `ON DELETE CASCADE` on `player_id` | A signal with no player is meaningless, unlike raw ingestion history, which uses `SET NULL` |
+| No watermark table | Every row a digest run writes, including `no_op` verdicts, carries that run's highest `raw_signals.id` as `max_raw_signal_id`. `MAX(max_raw_signal_id)` is the watermark. It holds because the digest writes one verdict per distinct player in its batch |
+| `source_raw_signal_ids` | Provenance: which `raw_signals` rows produced a verdict |
+| No `UNIQUE(player_id)` | A later run re-evaluates a player as items arrive. The latest row per player is the current signal |
 
 ## Related
 

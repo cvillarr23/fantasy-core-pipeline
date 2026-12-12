@@ -47,6 +47,8 @@ strength_z = (points_per_week − league_mean) / population_standard_deviation
 | At least two observations, zero stddev | Observed teams get z=0 |
 | Fewer than two observations | Z scores remain null |
 | Team without history | Null strength |
+| Score source | Stored ingestion tables when they hold usable completed history. The whole league falls back to live ESPN matchup totals when the store has none, or when ESPN has a completed period the store lacks. Complete stored history stays authoritative even if live scores differ. `strength_metric.source` reports the choice |
+| Gaps neither source fills | Stay unknown and are counted in `unavailable_history_periods` |
 
 Positive z means stronger fantasy scoring. It describes completed points, not win probability or NFL defense strength.
 
