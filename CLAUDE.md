@@ -417,7 +417,7 @@
   appended at the call site), which publishes to the
   `lineup_updates` queue — this matches the `optimization → api → mq` flow documented in
   `README.md`'s architecture diagram instead of duplicating publish logic. The route's base
-  URL is `CORE_API_BASE_URL`, defaulting to `http://fantasy-api.<namespace>.svc.cluster.local:8000`
+  URL is `CORE_API_BASE_URL`, defaulting to `http://fantasy-core-pipeline.core.svc.cluster.local:8000`
   in code — **that default is stale**: `fantasy-infra` actually names the FastAPI k8s
   Service `fantasy-core-pipeline`, not `fantasy-api`, confirmed against
   `base/*/fastapi-deployment.yaml` in that repo. The env var default in `lineup_solver.py`
@@ -436,7 +436,7 @@
   the same worker also publishes to — a missed pub/sub message would silently corrupt the
   undrafted pool for the rest of the draft, whereas the Stream can resume from the last
   acked entry after a restart. `REDIS_HOST`/`REDIS_PORT` follow the same convention as
-  `sync_players.py` (default `fantasy-cache.<namespace>.svc.cluster.local:6379`).
+  `sync_players.py` (default `fantasy-cache.default.svc.cluster.local:6379`).
 - Every pick event is persisted to a new `draft_picks` table (`(league_id, season,
   pick_number)` PK). `persist_draft_pick` uses `ON CONFLICT DO NOTHING ... RETURNING` and
   returns whether it actually inserted — `handle_pick_event` short-circuits (no recompute,
