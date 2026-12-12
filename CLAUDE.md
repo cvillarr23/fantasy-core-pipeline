@@ -73,12 +73,12 @@
   last entry is `SCORING_VERSION`), so a stored `scoring_version` always describes its row.
   Stored-evidence schemas (`TradeScore`, `InboxScore`) accept every known version; v1 has no
   components.
-  The `rest_of_season` component (R, #328) scores the weeks after the horizon through the last
+  The `rest_of_season` component (R) scores the weeks after the horizon through the last
   fantasy playoff week (`trade_context.rest_of_season`, from `src/league_schedule.py`) from
   those weeks' own rows, which come from `draft_prep_refresh --rest-of-season`. While none can
   be scored it has `in_final_score: false`, so a lagging far-week refresh never nulls
   `final_score`. G*/C*, the candidate prefilter and `bye_outlook` stay on the horizon.
-- Injury timelines (#330, `trade-score-v4`): `src/injury_timeline.availability` decides each
+- Injury timelines (`trade-score-v4`): `src/injury_timeline.availability` decides each
   week's availability, and `roster_move_scoring.exclusion`/`pool_vorp` apply it, so the solver
   and the candidate prefilter see the same values. A roster entry opts in by carrying an
   `injury` key: the trade context sets it only for a player with a `player_injuries` row
@@ -99,8 +99,8 @@
   only alongside its soundness note. Each row also stores the score's acceptance likelihood
   (`trade_acceptance`, evidence from `acceptance_evidence` and team `activity` in the trade
   context) and `expected_score`, for sorting only: it never changes classification or the
-  prefilter. Its offer history stays empty until the worker reports resolutions
-  (fantasy-browser-worker#224). `lineup_solve_cache()` memoizes solves for the batch only;
+  prefilter. Its offer history stays empty until the worker reports resolutions.
+  `lineup_solve_cache()` memoizes solves for the batch only;
   `POST /v1/trade/score` never uses it. 404 means no `trade_candidate_runs` row for that week.
 - `GET /v1/trade/offers` returns `evaluation` (`ProposalEvaluation` in `src/schemas/trade.py`,
   reusing `TradeScore`), the worker's stored score evidence for generated proposals. It is
@@ -161,30 +161,30 @@
   its own design pass rather than a mechanical extraction. Tracked as separate issues.
 - `src/api/routes.py`'s three `/v1/trigger/*` routes (`lineup`, `waiver`, `draft-pick`)
   require an `X-API-Key` header (`require_trigger_api_key` dependency), checked against
-  `TRIGGER_API_KEY` — OpenBao-injected in deployed environments, no default (issue #141:
-  these routes cause real ESPN side effects and are called in-cluster by CronJobs and
-  `fantasy-browser-worker`, bypassing the `oauth2-proxy` in front of `fantasy-web-ui`).
+  `TRIGGER_API_KEY` — injected from the secret store in deployed environments, no default.
+  These routes cause real ESPN side effects and are called in-cluster by CronJobs and
+  `fantasy-browser-worker`, bypassing the `oauth2-proxy` in front of `fantasy-web-ui`.
   `src/optimization/lineup_solver.py`, `draft_matrix.py`, and `waiver_evaluator.py` each
   read their own `TRIGGER_API_KEY` env var and set the header before posting.
 
 ## CORE-05: Dynamic VORP matrix
 
 - `src/ingestion/sync_league.py` requires `ESPN_LEAGUE_ID`, `ESPN_S2`, and `ESPN_SWID`
-  (sourced from OpenBao in deployed environments) — no defaults, and no credentials are
+  (sourced from the secret store in deployed environments) — no defaults, and no credentials are
   committed to this repo.
 - Ingestion job order matters: `sync_players` → `sync_id_crosswalk` → `sync_league` →
   `sync_kicker_dst` → `sync_skill_position_crosswalk` → `sync_projections` →
   `metrics_extractor` → `vorp_matrix`. `sync_id_crosswalk` must run after `sync_players`
   (it updates existing player rows) and before `sync_league` (roster matching needs
   `players.espn_id`) and `metrics_extractor` (needs a fresh `gsis_id`). `sync_kicker_dst`
-  (#83) backfills `espn_id` and `weekly_stats.projected_points` for K/D-ST directly from
+  backfills `espn_id` and `weekly_stats.projected_points` for K/D-ST directly from
   ESPN, since `sync_id_crosswalk`'s DynastyProcess crosswalk has zero coverage for either
   position and Sleeper has no projections endpoint for them; it needs `sync_players`'s
   K/D-ST rows to match against and reuses `sync_league.build_league`'s ESPN connection, so
   it slots in right after `sync_league`. It is also scheduled daily in
   `fantasy-draft-prep-refresher` (fantasy-infra) between `sync_projections` and
-  `vorp_matrix`, for the upcoming target week (#183).
-- `sync_skill_position_crosswalk` (#150) backfills `players.espn_id` for the ~18% of
+  `vorp_matrix`, for the upcoming target week.
+- `sync_skill_position_crosswalk` backfills `players.espn_id` for the ~18% of
   QB/RB/WR/TE players `sync_id_crosswalk`'s DynastyProcess crosswalk still misses (see
   `src/models.py`'s coverage note). It can't use `League.free_agents()`, which only returns
   unowned players; post-draft, most unmatched skill players are rostered somewhere. So it
@@ -192,7 +192,7 @@
   matching by (name, team) with a high-cutoff `rapidfuzz` fallback for stale
   `players.team` values. `sync_kicker_dst` originally used `free_agents()` (fine pre-draft)
   and now uses the same unfiltered query with `scoringPeriodId` set to the target week, so
-  rostered K/D-ST get projections too (#183). Kickers match by existing `espn_id` first,
+  rostered K/D-ST get projections too. Kickers match by existing `espn_id` first,
   then (name, team); D/ST by team. A matched player with no projection for that week (a
   bye, or a since-released kicker) gets **no** `weekly_stats` row, never a 0.0 one, because
   the pregame pool reads a missing row as "on bye"; a row an earlier daily run wrote for
@@ -201,7 +201,7 @@
   team is on bye with a `team` but `opponent: null` and no scoring stats. That row is
   skipped, never stored as 0.0, and a 0.0 row an earlier run wrote for him is deleted
   (unless actual scores were synced).
-- `weekly_stats.projected_points` is the ESPN+Sleeper consensus (#462): the mean of the
+- `weekly_stats.projected_points` is the ESPN+Sleeper consensus: the mean of the
   non-null `espn_projected_points`/`sleeper_projected_points`. A projection writer sets only its
   source column, then calls `projection_consensus.recompute_consensus` in the same transaction,
   which leaves rows with neither source alone. `sync_espn_projections` (QB/RB/WR/TE, by
@@ -258,17 +258,17 @@
   calls, not hard exclusions). In `load_roster_pool` (exact-week, now used only by the
   backtests) a bye-week player simply has no `weekly_stats` row for that week, so the
   roster/stats join drops them.
-- Live lineup decisions evaluate an **upcoming** week (#178) through one shared, non-publishing
+- Live lineup decisions evaluate an **upcoming** week through one shared, non-publishing
   `evaluate_lineup()` (pregame pool → held slots → ILP → diff): the weekly
   `optimize_weekly_lineup`, `matchup_service.suggest_lineup_swaps` (display-only: on
   `InsufficientLineupInputError` it logs and shows no badges), and `rumor_action_service`'s
   bench_watch path (lets the error raise, like the optimizer). It uses
   `load_pregame_roster_pool`, not `load_roster_pool`. It leaves IR-slot players out of both
-  its roster and metrics queries (#219): they can't start without an activation, but mode (2)
+  its roster and metrics queries: they can't start without an activation, but mode (2)
   would otherwise keep their prior-week VORP. Source order, always within the
   target season: (1) the target week's own `vorp_score` if any rostered **non-K/D-ST**
   player has one (pregame projections written by `fantasy-draft-prep-refresher`, 05:00 CT
-  daily; K/D-ST rows alone don't count, since ESPN's can land before Sleeper's, #183);
+  daily; K/D-ST rows alone don't count, since ESPN's can land before Sleeper's);
   otherwise (2) each player's mean `vorp_score` over the up-to-3 prior weeks of the same
   season. Week 1 never reads the prior season. Mode (2) needs the newest usable week to be
   `target - 1` (else "stale"), and takes byes from the nflverse schedule
@@ -276,7 +276,7 @@
   source (`source_mode`, `source_season`, `source_weeks`, `held_slots`, plus `season`/`week`)
   is logged and merged into each swap's `decision_inputs` → `bot_decisions`.
 - K and D/ST get their target-week `vorp_score` from `sync_kicker_dst`'s ESPN projections
-  (Sleeper's are QB/RB/WR/TE only), run in the daily refresher before `vorp_matrix` (#183).
+  (Sleeper's are QB/RB/WR/TE only), run in the daily refresher before `vorp_matrix`.
   When that data is missing, a `HOLDABLE_WITHOUT_METRICS` slot no pool player can fill is
   **held**: removed from the ILP, and its current starter is
   left out of the diff so it's never dropped. A skill slot that byes or Out players leave
@@ -292,7 +292,7 @@
   (no-op) when the season is over. `lineup_solver.resolve_default_week()` is kept for
   fantasy-infra's refresher/waiver scripts: it raises the same way and returns
   `SEASON_OVER_WEEK` (19) for "season over", which the refresher reads as offseason.
-- Mid-week runs (#442): `optimize_weekly_lineup` first calls `sync_league.sync_rosters` and lets
+- Mid-week runs: `optimize_weekly_lineup` first calls `sync_league.sync_rosters` and lets
   a failure raise, never `refresh_rosters_if_stale`, which swallows errors. `evaluate_lineup` locks
   players whose team's nflverse kickoff (`gameday` + `gametime`, ET) is at most
   `KICKOFF_LOCK_BUFFER` (5 min) away. A locked starter keeps his seat: it leaves slot demand and
@@ -302,7 +302,7 @@
 - Exit codes: `main()` returns 0 for a real decision (swaps published *or* lineup already
   optimal) and 1 for `InsufficientLineupInputError` (no roster, no usable/stale metrics,
   schedule unavailable in mode (2), infeasible solve), so the CronJob's Job fails and
-  alerts (fantasy-infra#97). Publish/HTTP errors still raise. `--dry-run` computes and logs
+  alerts. Publish/HTTP errors still raise. `--dry-run` computes and logs
   swaps without calling `/v1/trigger/lineup`.
 - `waiver_evaluator.load_live_waiver_inputs` (the waiver CronJob and rumor boost_waiver path)
   keeps `waiver_strategy`'s exact-week loaders, which are shared with backtesting, but raises
@@ -313,10 +313,10 @@
 - `waiver_service` (read-only `GET /v1/waiver/recommendations`) prefers the exact-week
   pools. When either side is empty (before the refresh), it uses
   `load_prior_week_waiver_pools`: the same same-season, up-to-3-prior-week mean, staleness
-  gate and schedule bye exclusion as the lineup fallback (#185). Our bench plus unrostered
+  gate and schedule bye exclusion as the lineup fallback. Our bench plus unrostered
   players only. The response's `source_mode`/`source_weeks` say which source was used,
   and `WaiverInputsUnavailableError` maps to 503 rather than an empty list.
-- IR suggestions (#215) are display-only unless `AUTO_PUBLISH_IR_MOVES` is on (#219, below).
+- IR suggestions are display-only unless `AUTO_PUBLISH_IR_MOVES` is on (below).
   IR eligibility is ESPN's call, so it reads ESPN's
   `injuryStatus` (`src/ir_eligibility.py`), never `players.injury_status` (Sleeper's labels,
   refreshed daily): `league_rosters.espn_injury_status` (written by `sync_league`) for waivers,
@@ -334,7 +334,7 @@
   publish only the swaps and log `ir_and_add` at WARNING. The lineup roster adds per-line `ir_suggestion` (`move_to_ir` /
   `activate_from_ir`) and `ir_blocking_transactions` (an active player in IR, which makes ESPN
   reject new moves).
-- `/v1/trigger/lineup` accepts IR entries alongside swaps (#223): `{kind: "ir", player_id,
+- `/v1/trigger/lineup` accepts IR entries alongside swaps: `{kind: "ir", player_id,
   slot: "IR"}` and `{kind: "activate_ir", player_id, slot: <non-IR, normally BENCH>}`, with ESPN
   ids. The union uses a callable discriminator because pydantic v2 won't apply a defaulted `kind`.
   An entry without `kind` is a swap, and its published body is unchanged (`kind` is excluded from
@@ -353,7 +353,7 @@
   `resolve_lineup_swaps` drops a swap whose move has no `espn_id`, since the swap alone would
   overfill the slot. The worker needs the `move` kind (browser-worker `lineup_bot.js`) before
   core publishes one, or it rejects the whole message as an unknown kind.
-- `ir_and_add` auto-publish (#219) is gated by `AUTO_PUBLISH_IR_MOVES` (read per call, off unless
+- `ir_and_add` auto-publish is gated by `AUTO_PUBLISH_IR_MOVES` (read per call, off unless
   `1`/`true`/`yes`). Flag off is an exact no-op. With it on, `plan_live_waiver_moves` returns the
   IR + add moves after the swaps (so a failed one can't hold the week's swaps back), unless one of
   our IR slots holds a player ESPN no longer lists as injured, or an occupant `ir_slots_used`
@@ -388,10 +388,10 @@
   published separately, so before writing it checks (`missing_final_games`) that the week's
   raw pbp covers every `game_id` the schedule marks final. If any are missing, or the
   schedule can't be loaded to check, it raises `IncompletePlayByPlayError` and exits 1,
-  naming the games, rather than writing a partial week (#184). A rerun fills the week,
+  naming the games, rather than writing a partial week. A rerun fills the week,
   because the upsert is idempotent.
-- Swaps are computed on internal `players.player_id` but **published with `players.espn_id`**
-  (#187): `lineup_solver.resolve_lineup_swaps` translates both ids through the shared
+- Swaps are computed on internal `players.player_id` but **published with `players.espn_id`**:
+  `lineup_solver.resolve_lineup_swaps` translates both ids through the shared
   `src/espn_identity.resolve_espn_identity` (also used by `waiver_evaluator`) and adds
   `add_player_name`/`drop_player_name` for the gateway's namespace guard. It runs at publish
   time in both publishers (`optimize_weekly_lineup`, before the dry-run log too, and
@@ -401,14 +401,14 @@
   `InsufficientLineupInputError` makes the Job exit 1, distinct from a zero-swap "already
   optimal" run. `/v1/trigger/lineup` runs `_reject_internal_player_id` on every swap id
   (names optional, since the web UI sends bare ESPN ids).
-- Publishing is **retried and idempotent** (#189). `publish_lineup_swaps` sends an
+- Publishing is **retried and idempotent**. `publish_lineup_swaps` sends an
   `idempotency_key` from `lineup_idempotency_key` (hash of `JOB_NAME` + team + season/week +
   the resolved swaps) through `trigger_client.post_trigger_idempotent`. That retries
   connection errors, timeouts and 5xx (6 attempts, 5s doubling to 30s, which outlasts an API
   rollout), never a 4xx. `/v1/trigger/lineup` reuses draft-pick's claim/mark/release helpers
   under the `lineup:` Redis namespace (`LINEUP_TRIGGER_IDEMPOTENCY_TTL_SECONDS`, 30 min): a
   repeat returns `status: "duplicate"`, an in-flight claim 503s. `JOB_NAME` comes from the
-  CronJob's downward API (fantasy-infra#110, which also moved the Job to
+  CronJob's downward API (the Job runs with
   `restartPolicy: Never`), so pod retries within one Job dedupe while every new Job
   publishes. Callers without a key (the web UI) are unchanged.
 - The solver does not publish to RabbitMQ directly. It POSTs to the existing
@@ -417,7 +417,7 @@
   appended at the call site), which publishes to the
   `lineup_updates` queue — this matches the `optimization → api → mq` flow documented in
   `README.md`'s architecture diagram instead of duplicating publish logic. The route's base
-  URL is `CORE_API_BASE_URL`, defaulting to `http://fantasy-api.core.svc.cluster.local:8000`
+  URL is `CORE_API_BASE_URL`, defaulting to `http://fantasy-api.<namespace>.svc.cluster.local:8000`
   in code — **that default is stale**: `fantasy-infra` actually names the FastAPI k8s
   Service `fantasy-core-pipeline`, not `fantasy-api`, confirmed against
   `base/*/fastapi-deployment.yaml` in that repo. The env var default in `lineup_solver.py`
@@ -436,7 +436,7 @@
   the same worker also publishes to — a missed pub/sub message would silently corrupt the
   undrafted pool for the rest of the draft, whereas the Stream can resume from the last
   acked entry after a restart. `REDIS_HOST`/`REDIS_PORT` follow the same convention as
-  `sync_players.py` (default `fantasy-cache.default.svc.cluster.local:6379`).
+  `sync_players.py` (default `fantasy-cache.<namespace>.svc.cluster.local:6379`).
 - Every pick event is persisted to a new `draft_picks` table (`(league_id, season,
   pick_number)` PK). `persist_draft_pick` uses `ON CONFLICT DO NOTHING ... RETURNING` and
   returns whether it actually inserted — `handle_pick_event` short-circuits (no recompute,
@@ -465,11 +465,11 @@
   correct as pure optimization, wrong for a draft, which still forces a pick every round
   regardless of how thin the pool has gotten. `target_picks` is `min(remaining_picks,
   pool size, fillable)`, where `fillable = sum(min(cap, pool_count) for pos in
-  VORP_POSITIONS)` — a straight `sum of position caps` (the original formula) overstates
+  VORP_POSITIONS)` — a straight `sum of position caps` (the naive formula) overstates
   what's actually achievable whenever a capped position (K/D-ST, capped at 1 each with no
-  bench share — see #83) has fewer candidates left in the pool than its cap, which made
+  bench share) has fewer candidates left in the pool than its cap, which made
   CBC report the whole ILP infeasible instead of returning the picks that are genuinely
-  available (#86).
+  available.
 - Publishing is **full autopilot with a cancellable delay window**, not instant, and it
   runs on a **background thread**, not inline in the Stream consumer loop — `handle_pick_event`
   only computes/persists/writes the recommendation to the `draft:{league_id}:board` Redis
