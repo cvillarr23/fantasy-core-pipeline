@@ -363,21 +363,17 @@ The column is `inputs`, but request payloads call the same object `decision_inpu
 | `run_log.summary` | Always: `log_tail` (the run's last 50 INFO+ log lines, library noise excluded), `warnings`, `errors` and `last_message`. Jobs add their own counters and an optional one-line `headline`, such as the rumor syncer's `fetched`/`new`/`per_source` or the rumor action trigger's `RunOutcome` details. |
 | `run_log.summary.resources` | Launcher runs only, written by the run itself as it finishes: `run_scope` in core (`src/run_usage.py`) and the browser worker's `db/run_log.js` for node jobs. A pod run reads its container's cgroup v2 (`source: "cgroup"`): `cpu_seconds`, `cpu_throttled_seconds`, `peak_memory_bytes` (`memory.peak`) and `limits` (`cpu_cores`, `memory_bytes`, null when unlimited). An inline run, or a pod without cgroup v2, uses `getrusage` (`source: "rusage"`: CPU and peak memory only). Every record also has `attempt` and `wall_seconds`. A run killed by its limit or deadline records nothing. `GET /v1/jobs/resource-suggestions` suggests catalog `resources` from successful pod runs. |
 
-## Design notes
+## Player ids
 
-### Which id does each table store?
+`raw_signals`, `rumor_signals`, `execution_log` and `bot_decisions` store the internal `players.player_id` (Sleeper's id), never an ESPN id. Translate through `players.espn_id` before you forward one into an ESPN-only field, such as the worker's lineup or waiver player ids. The two spaces overlap numerically, so a mix-up is silent downstream. The API rejects an internal id on ESPN-bound routes with a 422.
 
-`raw_signals`, `rumor_signals`, `execution_log` and `bot_decisions` store the internal `players.player_id` (Sleeper's id), never an ESPN id. Translate through `players.espn_id` before you forward one into an ESPN-only field, such as the worker's lineup or waiver player ids. The two spaces collide numerically, so a mix-up is silent downstream. The API's `_reject_internal_player_id` check exists to catch it, and returns 422.
+## rumor_signals
 
-### How is `rumor_signals` shaped?
-
-| Choice | Why |
-|---|---|
-| No `CHECK` constraints on `sentiment` or `suggested_action` | The worker's digest bot validates its own output, as `raw_signals` leaves interpretation out of the schema |
-| `ON DELETE CASCADE` on `player_id` | A signal with no player is meaningless, unlike raw ingestion history, which uses `SET NULL` |
-| No watermark table | Every row a digest run writes, including `no_op` verdicts, carries that run's highest `raw_signals.id` as `max_raw_signal_id`. `MAX(max_raw_signal_id)` is the watermark. It holds because the digest writes one verdict per distinct player in its batch |
-| `source_raw_signal_ids` | Provenance: which `raw_signals` rows produced a verdict |
-| No `UNIQUE(player_id)` | A later run re-evaluates a player as items arrive. The latest row per player is the current signal |
+- `sentiment` and `suggested_action` have no `CHECK` constraints. The worker's digest bot validates its own output.
+- `player_id` is `ON DELETE CASCADE`: deleting a player deletes their signals. `raw_signals` uses `SET NULL`.
+- Every row a digest run writes, including `no_op` verdicts, carries that run's highest `raw_signals.id` as `max_raw_signal_id`. `MAX(max_raw_signal_id)` over the table is the watermark. There is no separate watermark table.
+- `source_raw_signal_ids` lists the `raw_signals` rows behind a verdict.
+- A player can have many rows over time. The latest row per player is the current signal.
 
 ## Related
 

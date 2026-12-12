@@ -55,14 +55,13 @@ You need network access to the Postgres service, such as a port-forward into `<n
    psql -h <db-host> -U grafana_reader -d fantasy_football
    ```
 
-3. Verify the role is read-only. A write must fail:
+3. Verify the role is read-only:
 
    ```sql
-   SELECT current_user;
-   CREATE TEMP TABLE probe (id int);
+   SELECT current_user, has_table_privilege('players', 'INSERT');
    ```
 
-   `current_user` returns `grafana_reader`. If the second statement succeeds, you're connected as the wrong role, so disconnect.
+   The result is `grafana_reader` and `false`. If `INSERT` is `true`, you're connected as the wrong role, so disconnect.
 
 ## What if it doesn't work?
 
