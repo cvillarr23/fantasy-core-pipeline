@@ -7,7 +7,7 @@ FastAPI gateway + ingestion/optimization scripts for an automated fantasy footba
 This is one of three repos that make up the platform:
 - **`fantasy-core-pipeline`** (this repo): the brain. Ingests player/injury/stat data from external APIs into Postgres, runs optimization (VORP/lineup/draft) math, exposes a FastAPI gateway, and publishes action messages (`lineup_updates`, `waiver_actions`) onto RabbitMQ.
 - **`fantasy-browser-worker`**: the hands. A Node/Playwright worker that consumes those RabbitMQ messages and executes the corresponding action against the ESPN UI. This repo's queue names, routing keys, and JSON payload shapes are a contract with that consumer — changing them without a corresponding change there breaks automation silently.
-- **`fantasy-infra`**: the plumbing. Kustomize manifests (synced by Argo CD) that deploy this repo's FastAPI service plus the shared Postgres/Redis/RabbitMQ instances it depends on. Env var defaults in this repo's code (`os.getenv(..., "fantasy-x.<namespace>.svc.cluster.local")`) must match what's actually defined there.
+- **`fantasy-infra`**: the plumbing. Helm chart that deploys this repo's FastAPI service plus the shared Postgres/Redis/RabbitMQ instances it depends on. Env var defaults in this repo's code (`os.getenv(..., "fantasy-x.<namespace>.svc.cluster.local")`) must match what's actually defined there.
 
 ## Stack conventions
 
