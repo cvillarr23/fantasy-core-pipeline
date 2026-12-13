@@ -120,7 +120,7 @@ class RestOfSeasonContextWeek(BaseModel):
 
 
 class RestOfSeasonContext(BaseModel):
-    """Weeks after the horizon through the last fantasy playoff week (#328)."""
+    """Weeks after the horizon through the last fantasy playoff week."""
     weeks: list[RestOfSeasonContextWeek]
     playoff_weeks: list[int]
 

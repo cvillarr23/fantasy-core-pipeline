@@ -114,7 +114,7 @@ class DraftConfigPayload(BaseModel):
     team_id: str = Field(..., description="Our own team_id within that league")
     season: int = Field(..., description="Season year, e.g. 2026")
     mode: Literal["live", "practice"] = Field("live", description="'practice' for ESPN mock draft rooms; tags the run/status so a practice run is never mistaken for the real Draft Day")
-    auto_publish_enabled: bool = Field(True, description="Manual kill switch (#108/#109) for hold_and_publish's auto-publish. Defaults True so existing callers that never send this field see no behavior change.")
+    auto_publish_enabled: bool = Field(True, description="Manual kill switch for hold_and_publish's auto-publish. Defaults True so existing callers that never send this field see no behavior change.")
 
 
 class DraftAutoPublishRequest(BaseModel):
@@ -163,10 +163,10 @@ class DraftStatusResponse(BaseModel):
     league_id: str
     season: int
     mode: str = Field(..., description="'live' or 'practice', sourced from the draft_config row for this league")
-    auto_publish_enabled: bool = Field(True, description="Manual kill switch (#108/#109) for hold_and_publish's auto-publish; True (fail-open) when the draft_config row is unavailable")
+    auto_publish_enabled: bool = Field(True, description="Manual kill switch for hold_and_publish's auto-publish; True (fail-open) when the draft_config row is unavailable")
     auto_publish_disabled_by: Optional[str] = Field(None, description="'manual' if an operator disabled auto-publish via POST /v1/draft/auto-publish, 'circuit_breaker' if a future automatic safety net tripped it, null if auto-publish has never been disabled for this league")
     job_state: str = Field(..., description="Active/Succeeded/Failed/Unknown, from the listener run's k8s Job, or its run_log row once the Job is gone")
-    recommendation: dict = Field(..., description="Latest recommendation from CORE-08's solver (draft:{league_id}:board), empty if none yet")
+    recommendation: dict = Field(..., description="Latest recommendation from the draft solver (draft:{league_id}:board), empty if none yet")
     last_clicker_action: Optional[str] = Field(None, description="Human-readable outcome of WORKER-06's most recent click for this league (e.g. 'Drafted Breece Hall at 14:32:05', or a failure message), sourced from execution_log; null until the click bot has confirmed a pick")
     recent_picks: List[DraftPickSummary]
     team_ids: List[str] = Field(
@@ -183,7 +183,7 @@ class DraftStatusResponse(BaseModel):
     )
     on_the_clock_team_id: Optional[str] = Field(None, description="fantasy-browser-worker's live SELECTING WS frame when available (real-time, no chicken-and-egg gap for a team's own round-1 pick); falls back to our own snake-draft derivation, which is null until every team's round-1 slot is known, and again once the draft is complete - there is no next pick to be on the clock for")
     autodraft_active_team_id: Optional[str] = Field(None, description="Team whose ESPN autodraft is currently toggled on, from fantasy-browser-worker's live AUTODRAFT WS frame. Null if no team currently has it active or the signal hasn't been seen yet - this is a live toggle state, not a history of past autodrafted picks")
-    draft_state: Literal["waiting", "active", "complete"] = Field(..., description="'waiting' before the first pick, 'active' while picks remain, 'complete' once picks_seen reaches every team's full roster (#82) - independent of pipeline_health, so a finished draft is never rendered as a degraded connection")
+    draft_state: Literal["waiting", "active", "complete"] = Field(..., description="'waiting' before the first pick, 'active' while picks remain, 'complete' once picks_seen reaches every team's full roster - independent of pipeline_health, so a finished draft is never rendered as a degraded connection")
     pipeline_health: str = Field(..., description="'healthy' iff Postgres/Redis both respond and, while the draft is still active, the listener run's Job is Active and the listener's last-processed timestamp is fresh; a 'complete' draft only requires Postgres/Redis, since its run is expected to have exited, else 'degraded'")
     connector_health: Optional[dict] = Field(
         None,
@@ -199,7 +199,7 @@ class DraftStatusResponse(BaseModel):
     recent_errors: List[dict] = Field(default_factory=list, description=f"Most recent draft-related error rows from execution_log (limit {RECENT_ERRORS_LIMIT})")
     listener_state: Literal["Active", "Starting", "Failed", "Unknown", "Complete"] = Field(
         ...,
-        description="League-scoped listener lifecycle state derived from the draft board hash and Job status. 'Complete' (#82) is the one terminal value the board's own explicit state - not job_state - can win with even though the Job is no longer Active.",
+        description="League-scoped listener lifecycle state derived from the draft board hash and Job status. 'Complete' is the one terminal value the board's own explicit state - not job_state - can win with even though the Job is no longer Active.",
     )
     listener_last_event_at: Optional[str] = Field(
         None,
@@ -1288,7 +1288,7 @@ def start_draft_sync(league_id: Optional[str] = None, with_publisher: bool = Fal
     launch a practice room without disturbing whichever config was updated last.
 
     with_publisher=True additionally requests fantasy-browser-worker's draft_sync.js as the
-    live connector run (issue #66) - only valid for a live config, since practice has its own
+    live connector run - only valid for a live config, since practice has its own
     launch path (/practice/sync-job) for the room URL a human has to join by hand first.
 
     A second listener for the same league would share the browser-worker's Redis Stream
@@ -1511,7 +1511,7 @@ def resume_draft(payload: DraftPauseRequest):
 
 @draft_router.post("/auto-publish", status_code=status.HTTP_200_OK)
 def set_auto_publish(payload: DraftAutoPublishRequest):
-    """Manual kill switch (#108/#109): flips draft_config.auto_publish_enabled so
+    """Manual kill switch: flips draft_config.auto_publish_enabled so
     hold_and_publish abandons a scheduled auto-publish instead of sending it, without
     touching the pause/resume mechanism above (a paused pick can still be resumed manually
     even while auto-publish is globally off for the league).

@@ -1546,7 +1546,7 @@
         "properties": {
           "auto_publish_enabled": {
             "default": true,
-            "description": "Manual kill switch (#108/#109) for hold_and_publish's auto-publish. Defaults True so existing callers that never send this field see no behavior change.",
+            "description": "Manual kill switch for hold_and_publish's auto-publish. Defaults True so existing callers that never send this field see no behavior change.",
             "title": "Auto Publish Enabled",
             "type": "boolean"
           },
@@ -1771,7 +1771,7 @@
                 "type": "null"
               }
             ],
-            "description": "CORE-17 (#35): the scarcity-adjusted VORP (and season) that justified this recommendation. Recorded to bot_decisions; never forwarded to the click bot.",
+            "description": "The scarcity-adjusted VORP (and season) that justified this recommendation. Recorded to bot_decisions; never forwarded to the click bot.",
             "title": "Decision Inputs"
           },
           "expires_at": {
@@ -1890,7 +1890,7 @@
           },
           "auto_publish_enabled": {
             "default": true,
-            "description": "Manual kill switch (#108/#109) for hold_and_publish's auto-publish; True (fail-open) when the draft_config row is unavailable",
+            "description": "Manual kill switch for hold_and_publish's auto-publish; True (fail-open) when the draft_config row is unavailable",
             "title": "Auto Publish Enabled",
             "type": "boolean"
           },
@@ -1920,7 +1920,7 @@
             "title": "Connector Health"
           },
           "draft_state": {
-            "description": "'waiting' before the first pick, 'active' while picks remain, 'complete' once picks_seen reaches every team's full roster (#82) - independent of pipeline_health, so a finished draft is never rendered as a degraded connection",
+            "description": "'waiting' before the first pick, 'active' while picks remain, 'complete' once picks_seen reaches every team's full roster - independent of pipeline_health, so a finished draft is never rendered as a degraded connection",
             "enum": [
               "waiting",
               "active",
@@ -1975,7 +1975,7 @@
             "title": "Listener Last Event At"
           },
           "listener_state": {
-            "description": "League-scoped listener lifecycle state derived from the draft board hash and Job status. 'Complete' (#82) is the one terminal value the board's own explicit state - not job_state - can win with even though the Job is no longer Active.",
+            "description": "League-scoped listener lifecycle state derived from the draft board hash and Job status. 'Complete' is the one terminal value the board's own explicit state - not job_state - can win with even though the Job is no longer Active.",
             "enum": [
               "Active",
               "Starting",
@@ -2026,7 +2026,7 @@
           },
           "recommendation": {
             "additionalProperties": true,
-            "description": "Latest recommendation from CORE-08's solver (draft:{league_id}:board), empty if none yet",
+            "description": "Latest recommendation from the draft solver (draft:{league_id}:board), empty if none yet",
             "title": "Recommendation",
             "type": "object"
           },
@@ -4844,7 +4844,7 @@
                 "type": "null"
               }
             ],
-            "description": "Stable key for this lineup decision (#189). lineup_solver retries a failed publish and the launcher retries a failed run, and a retry after an ambiguous failure (read timeout, reset after send) could otherwise enqueue the same swaps twice. Repeats within LINEUP_TRIGGER_IDEMPOTENCY_TTL_SECONDS return status 'duplicate'. Optional: the web UI's manual swaps omit it.",
+            "description": "Stable key for this lineup decision. lineup_solver retries a failed publish and the launcher retries a failed run, and a retry after an ambiguous failure (read timeout, reset after send) could otherwise enqueue the same swaps twice. Repeats within LINEUP_TRIGGER_IDEMPOTENCY_TTL_SECONDS return status 'duplicate'. Optional: the web UI's manual swaps omit it.",
             "title": "Idempotency Key"
           },
           "optimized_swaps": {
@@ -7162,7 +7162,7 @@
         "type": "object"
       },
       "RestOfSeasonContext": {
-        "description": "Weeks after the horizon through the last fantasy playoff week (#328).",
+        "description": "Weeks after the horizon through the last fantasy playoff week.",
         "properties": {
           "playoff_weeks": {
             "items": {
@@ -9387,11 +9387,11 @@
                 "type": "null"
               }
             ],
-            "description": "CORE-17 (#35): the VORP numbers that justified this specific swap (add/drop player vorp_score, matchup_multiplier). Lives on the swap, not the request, because one request carries a list of swaps and this must stay 1:1 with each one. Recorded to bot_decisions; never forwarded to the click bot.",
+            "description": "The VORP numbers that justified this specific swap (add/drop player vorp_score, matchup_multiplier). Lives on the swap, not the request, because one request carries a list of swaps and this must stay 1:1 with each one. Recorded to bot_decisions; never forwarded to the click bot.",
             "title": "Decision Inputs"
           },
           "drop_player_id": {
-            "description": "ESPN player id of the starter to bench. Must be ESPN's, not the internal Sleeper players.player_id - the two id spaces overlap numerically, so the wrong namespace can silently swap a different player (#187)",
+            "description": "ESPN player id of the starter to bench. Must be ESPN's, not the internal Sleeper players.player_id - the two id spaces overlap numerically, so the wrong namespace can silently swap a different player",
             "title": "Drop Player Id",
             "type": "string"
           },
@@ -9423,7 +9423,7 @@
                 "type": "null"
               }
             ],
-            "description": "Opponent-defense-strength multiplier applied to the added player's VORP for this week (#93), in [0.9, 1.1]. 1.0 (neutral) when MATCHUP_WEIGHTING_ENABLED is off, the week isn't Week 1, or no defense-strength proxy row was available - lineup_solver.py's optimizer always sends a concrete value, never omits the field; None is only possible from a non-optimizer caller. Lets the UI explain a nudge.",
+            "description": "Opponent-defense-strength multiplier applied to the added player's VORP for this week, in [0.9, 1.1]. 1.0 (neutral) when MATCHUP_WEIGHTING_ENABLED is off, the week isn't Week 1, or no defense-strength proxy row was available - lineup_solver.py's optimizer always sends a concrete value, never omits the field; None is only possible from a non-optimizer caller. Lets the UI explain a nudge.",
             "title": "Matchup Multiplier"
           },
           "slot": {
@@ -11950,7 +11950,7 @@
                 "type": "null"
               }
             ],
-            "description": "CORE-17 (#35): the VORP numbers (and season/week) that justified this claim. Recorded to bot_decisions; never forwarded to the click bot.",
+            "description": "The VORP numbers (and season/week) that justified this claim. Recorded to bot_decisions; never forwarded to the click bot.",
             "title": "Decision Inputs"
           },
           "drop_player_id": {
@@ -12685,7 +12685,7 @@
     },
     "/v1/draft/auto-publish": {
       "post": {
-        "description": "Manual kill switch (#108/#109): flips draft_config.auto_publish_enabled so\nhold_and_publish abandons a scheduled auto-publish instead of sending it, without\ntouching the pause/resume mechanism above (a paused pick can still be resumed manually\neven while auto-publish is globally off for the league).\n\nDelegates the actual write to _set_auto_publish_enabled in draft_matrix.py rather than\nrunning its own SQL - the same shared helper (in a later task) a circuit breaker will\ncall with disabled_by='circuit_breaker'. This endpoint is the only caller allowed to\npass disabled_by='manual', since it is the one path an actual human clicked.",
+        "description": "Manual kill switch: flips draft_config.auto_publish_enabled so\nhold_and_publish abandons a scheduled auto-publish instead of sending it, without\ntouching the pause/resume mechanism above (a paused pick can still be resumed manually\neven while auto-publish is globally off for the league).\n\nDelegates the actual write to _set_auto_publish_enabled in draft_matrix.py rather than\nrunning its own SQL - the same shared helper (in a later task) a circuit breaker will\ncall with disabled_by='circuit_breaker'. This endpoint is the only caller allowed to\npass disabled_by='manual', since it is the one path an actual human clicked.",
         "operationId": "set_auto_publish_v1_draft_auto_publish_post",
         "requestBody": {
           "content": {
@@ -12989,7 +12989,7 @@
     },
     "/v1/draft/start": {
       "post": {
-        "description": "Requests the draft listener run (draft_matrix.py's listener, a `class: service` job in\nthe launcher's catalog) from a stored /config. If `league_id` is omitted, falls back to the\nmost recently stored config - pass it explicitly to pick a specific stored config, e.g. to\nlaunch a practice room without disturbing whichever config was updated last.\n\nwith_publisher=True additionally requests fantasy-browser-worker's draft_sync.js as the\nlive connector run (issue #66) - only valid for a live config, since practice has its own\nlaunch path (/practice/sync-job) for the room URL a human has to join by hand first.\n\nA second listener for the same league would share the browser-worker's Redis Stream\nconsumer name (draft-matrix-{team_id}) but keep an entirely separate in-process\npending_state - a newer pick handled by one process can't cancel the other's pending\ndelayed publish, so two listeners for one league can race and double-publish a stale draft\ntarget. An active one is reported as already_running instead of duplicated.",
+        "description": "Requests the draft listener run (draft_matrix.py's listener, a `class: service` job in\nthe launcher's catalog) from a stored /config. If `league_id` is omitted, falls back to the\nmost recently stored config - pass it explicitly to pick a specific stored config, e.g. to\nlaunch a practice room without disturbing whichever config was updated last.\n\nwith_publisher=True additionally requests fantasy-browser-worker's draft_sync.js as the\nlive connector run - only valid for a live config, since practice has its own\nlaunch path (/practice/sync-job) for the room URL a human has to join by hand first.\n\nA second listener for the same league would share the browser-worker's Redis Stream\nconsumer name (draft-matrix-{team_id}) but keep an entirely separate in-process\npending_state - a newer pick handled by one process can't cancel the other's pending\ndelayed publish, so two listeners for one league can race and double-publish a stale draft\ntarget. An active one is reported as already_running instead of duplicated.",
         "operationId": "start_draft_sync_v1_draft_start_post",
         "parameters": [
           {
@@ -15942,7 +15942,7 @@
     },
     "/v1/trigger/draft-pick": {
       "post": {
-        "description": "Draft-day counterpart to /trigger/lineup (CORE-08): publishes the live optimizer's\nrecommended draft target to the click-bot queue. Same asymmetric gateway shape -\nHTTP in, durable AMQP message out - the optimizer module never touches pika directly.",
+        "description": "Draft-day counterpart to /trigger/lineup: publishes the live optimizer's\nrecommended draft target to the click-bot queue. Same asymmetric gateway shape -\nHTTP in, durable AMQP message out - the optimizer module never touches pika directly.",
         "operationId": "trigger_draft_pick_v1_trigger_draft_pick_post",
         "parameters": [
           {
@@ -16119,7 +16119,7 @@
     },
     "/v1/trigger/waiver": {
       "post": {
-        "description": "Waiver-claim counterpart to /trigger/lineup (CORE-15/#117): publishes a live waiver\nevaluation's recommended add/drop to the click-bot queue. Same asymmetric gateway shape\nas /trigger/lineup - HTTP in, durable AMQP message out. No deadline handling (no pick\nclock), but the same idempotency claim protocol, week-scoped: see\nWAIVER_TRIGGER_IDEMPOTENCY_TTL_SECONDS.",
+        "description": "Waiver-claim counterpart to /trigger/lineup: publishes a live waiver\nevaluation's recommended add/drop to the click-bot queue. Same asymmetric gateway shape\nas /trigger/lineup - HTTP in, durable AMQP message out. No deadline handling (no pick\nclock), but the same idempotency claim protocol, week-scoped: see\nWAIVER_TRIGGER_IDEMPOTENCY_TTL_SECONDS.",
         "operationId": "trigger_waiver_claim_v1_trigger_waiver_post",
         "parameters": [
           {
