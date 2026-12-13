@@ -22,6 +22,6 @@ jobs:
         with:
           persist-credentials: false
       - name: Check page front matter
-        uses: cvillarr23/fantasy-project/.github/actions/check-front-matter@main
+        uses: cvillarr23/fantasy-project/.github/actions/check-front-matter@756952b9cfbb4e1ea9acbb56350b74c27486e728 # main
         with:
           paths: docs
