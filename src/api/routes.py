@@ -74,7 +74,7 @@ class SwapInstruction(BaseModel):
     )
     drop_player_id: str = Field(
         ...,
-        description="ESPN player id of the starter to bench. Must be ESPN's, not the internal Sleeper players.player_id - the two id spaces overlap numerically, so the wrong namespace can silently swap a different player (#187)",
+        description="ESPN player id of the starter to bench. Must be ESPN's, not the internal Sleeper players.player_id - the two id spaces overlap numerically, so the wrong namespace can silently swap a different player",
     )
     add_player_id: str = Field(
         ...,
@@ -99,7 +99,7 @@ class SwapInstruction(BaseModel):
         None,
         description=(
             "Opponent-defense-strength multiplier applied to the added player's VORP for "
-            "this week (#93), in [0.9, 1.1]. 1.0 (neutral) when MATCHUP_WEIGHTING_ENABLED "
+            "this week, in [0.9, 1.1]. 1.0 (neutral) when MATCHUP_WEIGHTING_ENABLED "
             "is off, the week isn't Week 1, or no defense-strength proxy row was "
             "available - lineup_solver.py's optimizer always sends a concrete value, never "
             "omits the field; None is only possible from a non-optimizer caller. Lets the "
@@ -109,7 +109,7 @@ class SwapInstruction(BaseModel):
     decision_inputs: Optional[dict] = Field(
         None,
         description=(
-            "CORE-17 (#35): the VORP numbers that justified this specific swap (add/drop "
+            "The VORP numbers that justified this specific swap (add/drop "
             "player vorp_score, matchup_multiplier). Lives on the swap, not the request, "
             "because one request carries a list of swaps and this must stay 1:1 with each "
             "one. Recorded to bot_decisions; never forwarded to the click bot."
@@ -229,7 +229,7 @@ class LineupTriggerPayload(BaseModel):
     idempotency_key: Optional[str] = Field(
         None,
         description=(
-            "Stable key for this lineup decision (#189). lineup_solver retries a failed publish "
+            "Stable key for this lineup decision. lineup_solver retries a failed publish "
             "and the launcher retries a failed run, and a retry after an ambiguous failure (read "
             "timeout, reset after send) could otherwise enqueue the same swaps twice. Repeats "
             "within LINEUP_TRIGGER_IDEMPOTENCY_TTL_SECONDS return status 'duplicate'. Optional: "
@@ -272,7 +272,7 @@ class WaiverTriggerPayload(BaseModel):
     decision_inputs: Optional[dict] = Field(
         None,
         description=(
-            "CORE-17 (#35): the VORP numbers (and season/week) that justified this claim. "
+            "The VORP numbers (and season/week) that justified this claim. "
             "Recorded to bot_decisions; never forwarded to the click bot."
         ),
     )
@@ -362,7 +362,7 @@ class DraftPickTriggerPayload(BaseModel):
     decision_inputs: Optional[dict] = Field(
         None,
         description=(
-            "CORE-17 (#35): the scarcity-adjusted VORP (and season) that justified this "
+            "The scarcity-adjusted VORP (and season) that justified this "
             "recommendation. Recorded to bot_decisions; never forwarded to the click bot."
         ),
     )
@@ -437,7 +437,7 @@ def trigger_lineup_swap(payload: LineupTriggerPayload, x_run_id: RunIdHeader = N
 )
 def trigger_waiver_claim(payload: WaiverTriggerPayload, x_run_id: RunIdHeader = None):
     """
-    Waiver-claim counterpart to /trigger/lineup (CORE-15/#117): publishes a live waiver
+    Waiver-claim counterpart to /trigger/lineup: publishes a live waiver
     evaluation's recommended add/drop to the click-bot queue. Same asymmetric gateway shape
     as /trigger/lineup - HTTP in, durable AMQP message out. No deadline handling (no pick
     clock), but the same idempotency claim protocol, week-scoped: see
@@ -822,7 +822,7 @@ def _close_broker_connection(connection) -> None:
 )
 def trigger_draft_pick(payload: DraftPickTriggerPayload, x_run_id: RunIdHeader = None):
     """
-    Draft-day counterpart to /trigger/lineup (CORE-08): publishes the live optimizer's
+    Draft-day counterpart to /trigger/lineup: publishes the live optimizer's
     recommended draft target to the click-bot queue. Same asymmetric gateway shape -
     HTTP in, durable AMQP message out - the optimizer module never touches pika directly.
     """
