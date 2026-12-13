@@ -1,0 +1,27 @@
+name: Docs front matter
+
+on:
+  pull_request:
+    paths:
+      - 'docs/**'
+      - '.github/workflows/docs-front-matter.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - '.github/workflows/docs-front-matter.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check page front matter
+        uses: cvillarr23/fantasy-project/.github/actions/check-front-matter@756952b9cfbb4e1ea9acbb56350b74c27486e728 # main
+        with:
+          paths: docs
