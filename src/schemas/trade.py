@@ -200,3 +200,17 @@ class TradeOfferList(BaseModel):
     offers: list[TradeOffer]
     limit: int
     offset: int
+
+
+class TradeEvaluationRequest(BaseModel):
+    incoming_player_ids: list[str]
+    outgoing_player_ids: list[str]
+    season: int
+    week: int
+
+
+class TradeEvaluationResponse(BaseModel):
+    incoming_total: float
+    outgoing_total: float
+    delta_vorp: float
+    missing_player_ids: list[str]

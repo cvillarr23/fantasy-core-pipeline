@@ -6,7 +6,6 @@ src/api/players.py's pattern for splitting a REST surface out of the MCP-only la
 """
 
 import logging
-from typing import List
 
 import requests
 from espn_api.requests.espn_requests import (
@@ -16,7 +15,6 @@ from espn_api.requests.espn_requests import (
 )
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
-from pydantic import BaseModel
 
 from src.services.trade_service import evaluate_trade
 from src.schemas.trade_context import LeagueTradeContext
@@ -42,6 +40,8 @@ from src.schemas.trade import (
     TradeApprovalResponse,
     TradeDismissRequest,
     TradeDismissResponse,
+    TradeEvaluationRequest,
+    TradeEvaluationResponse,
     TradeOfferList,
 )
 from src.services import trade_offer_service
@@ -195,20 +195,6 @@ def counter_incoming_trade(
     if result["duplicate"]:
         response.status_code = 200
     return result
-
-
-class TradeEvaluationRequest(BaseModel):
-    incoming_player_ids: List[str]
-    outgoing_player_ids: List[str]
-    season: int
-    week: int
-
-
-class TradeEvaluationResponse(BaseModel):
-    incoming_total: float
-    outgoing_total: float
-    delta_vorp: float
-    missing_player_ids: List[str]
 
 
 @trade_router.post("/evaluate", response_model=TradeEvaluationResponse)

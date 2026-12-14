@@ -5,17 +5,14 @@ Thin controller over src.services.matchup_service, mirroring src/api/roster.py's
 pattern of splitting a REST surface out of the MCP-only layer.
 """
 import logging
-from typing import List, Literal, Optional
+from typing import Optional
 
 from espn_api.requests.espn_requests import ESPNAccessDenied, ESPNInvalidLeague, ESPNUnknownError
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
 
 from src.nfl_schedule import RegularSeasonOverError, WeekResolutionError
-from src.schemas.espn_ownership import EspnOwnership
-from src.schemas.projections import ProjectionSources
-from src.schemas.live import GameDetailResponse, LiveBlock, MatchupFeedResponse, ScoreBreakdownLine
-from src.schemas.matchup import SuggestedSwap
+from src.schemas.live import GameDetailResponse, MatchupFeedResponse
+from src.schemas.matchup import MatchupResponse, RosterResponse, ScoreboardResponse
 from src.services import live_service
 from src.services.matchup_service import (
     ESPNTimeoutError,
@@ -28,70 +25,6 @@ from src.services.matchup_service import (
 logger = logging.getLogger("MatchupRoutes")
 matchup_router = APIRouter()
 scoreboard_router = APIRouter()
-
-
-class PlayerLine(BaseModel):
-    # ESPN's player id, the same as espn_id.
-    player_id: str
-    espn_id: str
-    # players.player_id, which /v1/players/{id}/summary, /v1/news/recent and /v1/live/players
-    # take. None when no player row matches espn_id or the lookup fails.
-    core_player_id: Optional[str] = None
-    name: str
-    position: str
-    jersey: Optional[str] = None
-    slot: str
-    # The player's NFL team as an nflverse code (`WAS`, not ESPN's `WSH`), the codes the `live`
-    # block's home/away use. None when ESPN gives no team.
-    pro_team: Optional[str] = None
-    points: Optional[float]
-    # The ESPN+Sleeper consensus from weekly_stats, the number the lineup optimizer ranks by.
-    # ESPN's own box-score projection when the week has no stored projection for the player.
-    projected_points: Optional[float]
-    # The stored per-source split behind projected_points; None when it's ESPN's box-score value.
-    projection_sources: Optional[ProjectionSources] = None
-    # The player's NFL bye week; None when the schedule couldn't be read.
-    bye_week: Optional[int] = None
-    # Where the player's NFL game stands. None when the scoreboard can't be read, the team has no
-    # game this week (bye; see bye_week), or the week is already stored as completed history.
-    game_status: Optional[Literal["not_started", "in_progress", "final"]] = None
-    # The poller's live snapshot (score, clock, stat line, live points). None when there is none
-    # for this player; when set, `live.status` and `game_status` agree.
-    live: Optional[LiveBlock] = None
-    # A stored completed week's scoring breakdown, from the ESPN stats `sync_actual_scores`
-    # kept; the lines sum to `points` (within 0.05). None for a live or upcoming week (see
-    # `live.breakdown`), a week stored before per-stat points were kept, or when the league's
-    # rules can't be read.
-    breakdown: Optional[List[ScoreBreakdownLine]] = None
-    headshot_url: str
-    deficit_flag: bool
-    suggested_swap: Optional[SuggestedSwap] = None
-
-
-class TeamInfo(BaseModel):
-    name: str
-    logo_url: str
-    score: float
-    # ESPN's live projected total (totalProjectedPointsLive); when ESPN sends none (no game under
-    # way) espn_api falls back to the sum of the starters' static pregame projections.
-    projected: Optional[float]
-    # ESPN's chance (0-1, two decimals) this team wins the matchup. The two sides sum to 1. ESPN
-    # only sends it for the matchup period in progress; None for a finished or future week, a
-    # stored completed week, or when ESPN can't be read.
-    win_probability: Optional[float] = None
-
-
-class TeamSide(BaseModel):
-    team: TeamInfo
-    starters: list[PlayerLine]
-    bench: list[PlayerLine]
-
-
-class MatchupResponse(BaseModel):
-    season: int
-    week: int
-    our_team: TeamSide
-    opponent: TeamSide
 
 
 @matchup_router.get("", response_model=MatchupResponse)
@@ -149,33 +82,6 @@ def get_matchup_game(event_id: str, season: int, week: int):
         raise HTTPException(status_code=503, detail="The live snapshot is unavailable")
 
 
-class ScoreboardTeamInfo(BaseModel):
-    team_id: str
-    name: str
-    logo_url: str
-    score: float
-    projected: Optional[float]
-    # Same meaning as TeamInfo.win_probability.
-    win_probability: Optional[float] = None
-    # Counts over the starting slots (bench and IR excluded); each starter is in exactly one,
-    # so they sum to the slot count. All four are null on a bye or when the data is unknown.
-    starters_playing: Optional[int] = None
-    starters_yet_to_play: Optional[int] = None
-    starters_done: Optional[int] = None
-    starters_out: Optional[int] = None
-
-
-class ScoreboardMatchup(BaseModel):
-    home: Optional[ScoreboardTeamInfo] = None
-    away: Optional[ScoreboardTeamInfo] = None
-
-
-class ScoreboardResponse(BaseModel):
-    season: int
-    week: int
-    matchups: list[ScoreboardMatchup]
-
-
 @matchup_router.get("/scoreboard", response_model=ScoreboardResponse)
 @scoreboard_router.get("", response_model=ScoreboardResponse)
 def get_scoreboard(season: int, week: int):
@@ -190,45 +96,6 @@ def get_scoreboard(season: int, week: int):
     except Exception as e:
         logger.error(f"Failed to compute scoreboard for season={season} week={week}: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to compute scoreboard: {str(e)}")
-
-
-class LineupPlayerLine(BaseModel):
-    # ESPN's player id, the same as espn_id.
-    player_id: str
-    espn_id: str
-    # Same meaning as PlayerLine.core_player_id.
-    core_player_id: Optional[str] = None
-    name: str
-    position: str
-    jersey: Optional[str] = None
-    slot: str
-    pro_team: str
-    injury_status: Optional[str] = None
-    # The player's NFL bye week; None when the schedule couldn't be read.
-    bye_week: Optional[int] = None
-    headshot_url: str
-    deficit_flag: bool
-    suggested_swap: Optional[SuggestedSwap] = None
-    net_vorp: Optional[float] = None
-    # The ESPN+Sleeper consensus from weekly_stats (see PlayerLine.projected_points).
-    projected_points: Optional[float] = None
-    projection_sources: Optional[ProjectionSources] = None
-    rumor_sentiment: Optional[str] = None
-    rumor_confidence: Optional[float] = None
-    rumor_suggested_action: Optional[str] = None
-    # {"action": "move_to_ir" | "activate_from_ir", "reason": ...}; display-only.
-    ir_suggestion: Optional[dict] = None
-    espn: Optional[EspnOwnership] = None
-
-
-class RosterResponse(BaseModel):
-    starters: list[LineupPlayerLine]
-    bench: list[LineupPlayerLine]
-    # An active player sitting in IR; ESPN rejects new transactions until they leave it.
-    ir_blocking_transactions: bool = False
-    # The league's lineup shape keyed by slot label ("QB", "BE", "IR", ...), so the lineup
-    # page can show bench and IR capacity. None when the league's settings aren't synced.
-    lineup_slot_counts: Optional[dict[str, int]] = None
 
 
 @matchup_router.get("/roster", response_model=RosterResponse)
