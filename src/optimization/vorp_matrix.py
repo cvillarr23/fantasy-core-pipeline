@@ -61,6 +61,15 @@ SKILL_POSITIONS = ["QB", "RB", "WR", "TE"]
 # round instead of being properly scarcity-ranked among its own tiny, fast-depleting pool.
 VORP_POSITIONS = SKILL_POSITIONS + ["K", "D/ST"]
 
+# One week's loaded stats, the input of compute_vorp_frame.
+STATS_SCHEMA = {
+    "player_id": pl.Utf8, "position": pl.Utf8, "projected_points": pl.Float64,
+    "team_implied_total": pl.Float64, "avg_separation": pl.Float64,
+    "pressure_rate_allowed": pl.Float64, "depth_chart_delta": pl.Int64,
+    "team": pl.Utf8, "opponent": pl.Utf8, "is_rostered": pl.Boolean, "is_starter": pl.Boolean,
+    "defense_strength_z": pl.Float64,
+}
+
 
 def _zscore_within(df: pl.DataFrame, value_col: str, group_cols: list, out_col: str) -> pl.DataFrame:
     """
@@ -438,13 +447,33 @@ def load_roster_positions(cursor) -> pl.DataFrame:
     return pl.DataFrame(rows, schema=schema) if rows else pl.DataFrame(schema=schema)
 
 
-def _apply_market_step(conn, df: pl.DataFrame, season: int, week: int, weight: float,
-                       source: str) -> pl.DataFrame:
-    with conn.cursor() as cursor:
-        market = MARKET_SOURCES[source](cursor, season, week)
-    df = apply_market_multiplier(df, market, weight)
-    adjusted = df.filter(pl.col("market_multiplier") != 1.0).height
-    logger.info(f"Market weight {weight} ({source}): {adjusted} of {df.height} row(s) adjusted.")
+def compute_vorp_frame(df: pl.DataFrame, league_config: dict, roster_df: pl.DataFrame,
+                       market: pl.DataFrame | None, market_weight: float,
+                       market_source: str = "espn") -> pl.DataFrame:
+    """The pure part of run_vorp_pipeline: coefficient -> flex -> baselines -> vorp_base ->
+    scarcity -> market, over one week's loaded stats. `market` is that week's
+    MARKET_SOURCES frame, unused at weight 0. market_weight_recheck calls this directly to
+    score weights offline without persisting anything."""
+    with tracer.start_as_current_span("vorp_pipeline.matchup_coefficient"):
+        df = compute_matchup_coefficient(df)
+
+    with tracer.start_as_current_span("vorp_pipeline.flex_allocation"):
+        flex_alloc = resolve_all_flex_allocations(league_config, roster_df)
+        rank_at = calculate_rank_at(league_config, flex_alloc)
+
+    with tracer.start_as_current_span("vorp_pipeline.baselines"):
+        baselines = calculate_replacement_baselines(df, league_config, flex_alloc, rosters_populated=not roster_df.is_empty())
+
+    with tracer.start_as_current_span("vorp_pipeline.vorp_and_scarcity"):
+        df = compute_vorp(df, baselines)
+        multipliers = compute_scarcity_multipliers(df, rank_at)
+        df = apply_scarcity(df, multipliers)
+
+    if market_weight != 0:
+        with tracer.start_as_current_span("vorp_pipeline.market", attributes={"weight": market_weight}):
+            df = apply_market_multiplier(df, market, market_weight)
+            adjusted = df.filter(pl.col("market_multiplier") != 1.0).height
+            logger.info(f"Market weight {market_weight} ({market_source}): {adjusted} of {df.height} row(s) adjusted.")
     return df
 
 
@@ -488,37 +517,18 @@ def run_vorp_pipeline(season: int, week: int, market_weight: float | None = None
                     """, (season, season, week))
                     rows = cursor.fetchall()
 
-                schema = {
-                    "player_id": pl.Utf8, "position": pl.Utf8, "projected_points": pl.Float64,
-                    "team_implied_total": pl.Float64, "avg_separation": pl.Float64,
-                    "pressure_rate_allowed": pl.Float64, "depth_chart_delta": pl.Int64,
-                    "team": pl.Utf8, "opponent": pl.Utf8, "is_rostered": pl.Boolean, "is_starter": pl.Boolean,
-                    "defense_strength_z": pl.Float64,
-                }
-                df = pl.DataFrame(rows, schema=schema) if rows else pl.DataFrame(schema=schema)
+                df = pl.DataFrame(rows, schema=STATS_SCHEMA) if rows else pl.DataFrame(schema=STATS_SCHEMA)
                 if df.is_empty():
                     logger.warning(f"No weekly_stats rows found for {season} week {week}; nothing to compute.")
                     return 0
                 df = df.with_columns([pl.lit(season).alias("season"), pl.lit(week).alias("week")])
 
-            with tracer.start_as_current_span("vorp_pipeline.matchup_coefficient"):
-                df = compute_matchup_coefficient(df)
-
-            with tracer.start_as_current_span("vorp_pipeline.flex_allocation"):
-                flex_alloc = resolve_all_flex_allocations(league_config, roster_df)
-                rank_at = calculate_rank_at(league_config, flex_alloc)
-
-            with tracer.start_as_current_span("vorp_pipeline.baselines"):
-                baselines = calculate_replacement_baselines(df, league_config, flex_alloc, rosters_populated=not roster_df.is_empty())
-
-            with tracer.start_as_current_span("vorp_pipeline.vorp_and_scarcity"):
-                df = compute_vorp(df, baselines)
-                multipliers = compute_scarcity_multipliers(df, rank_at)
-                df = apply_scarcity(df, multipliers)
-
             if market_weight != 0:
-                with tracer.start_as_current_span("vorp_pipeline.market", attributes={"weight": market_weight}):
-                    df = _apply_market_step(conn, df, season, week, market_weight, market_source)
+                with conn.cursor() as cursor:
+                    market = MARKET_SOURCES[market_source](cursor, season, week)
+            else:
+                market = None
+            df = compute_vorp_frame(df, league_config, roster_df, market, market_weight, market_source)
 
             with tracer.start_as_current_span("vorp_pipeline.defense_matchup"):
                 # Off by default: the persisted multiplier is a real NULL (not 1.0) when

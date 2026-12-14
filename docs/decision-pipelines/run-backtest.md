@@ -42,6 +42,12 @@ The command downloads historical data and writes reports without publishing acti
 2. Run the sweep against a throwaway database (it wipes `backtest_<season>` once per weight and appends to `backtest_results`): `python -m src.backtesting.market_weight_sweep --seasons 2023 2024 2025`.
 3. Read the printed table: waiver gain and lineup points per season and pooled, each against weight 0 in its group.
 
+Once a season has a few weeks of ESPN snapshots and refreshed actuals, recheck the weight on real start% instead of the stand-in. `market_weight_recheck` reads four CSV dumps (`espn.csv`, `weekly_stats.csv` with free agents included, each week's rosters from `fantasy_player_week_scores`, and `league_settings.csv`; the `\copy` queries are in its docstring), recomputes VORP in memory at each weight and scores each week's lineups (all teams) and waiver moves (yours) against actual points. It never writes `vorp_score`. `src.database` opens its pool at import, so point `DB_HOST` at any reachable Postgres, such as the throwaway one:
+
+```bash
+python -m src.backtesting.market_weight_recheck --season 2026 --dir dumps --team-id <your team id> --weights 0 0.1 0.2
+```
+
 ## Troubleshoot the run
 
 | Symptom or need | Action |
