@@ -1,7 +1,8 @@
 import pytest
 import time
 
-from src.api import routes
+from src.schemas import triggers
+from src.services import bot_decision_service, trigger_service
 import json
 from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
@@ -16,36 +17,14 @@ def _fake_db_cursor(cursor=None):
 
 
 def _fake_redis():
-    """Minimal Redis stand-in with real SET/SET NX/GET/DELETE semantics, so idempotency
-    tests exercise the actual claim state machine rather than a scripted call sequence."""
-    store: dict = {}
+    """Minimal Redis stand-in for the draft board hash the pick-slot check reads."""
     hashes: dict = {}
 
     class _R:
         def hget(self, key, field):
             return hashes.get(key, {}).get(field)
 
-        def set(self, key, value, nx=False, ex=None):
-            if nx and key in store:
-                return None
-            store[key] = value
-            return True
-
-        def get(self, key):
-            return store.get(key)
-
-        def delete(self, key):
-            return 1 if store.pop(key, None) is not None else 0
-
-        def eval(self, _script, _numkeys, key, argv):
-            # Mirrors _RELEASE_CLAIM_LUA: compare-and-delete on the caller's own token.
-            if store.get(key) == argv:
-                del store[key]
-                return 1
-            return 0
-
     client = _R()
-    client.store = store
     client.hashes = hashes
     return client
 
@@ -59,8 +38,8 @@ def _espn_id_ok_cursor(name="Some Back"):
 
 
 def test_health_check_healthy(client):
-    with patch("src.api.routes.get_db_cursor", _fake_db_cursor), \
-         patch("src.api.routes.pika.BlockingConnection") as mock_connection:
+    with patch("src.services.health_service.get_db_cursor", _fake_db_cursor), \
+         patch("src.services.health_service.pika.BlockingConnection") as mock_connection:
         mock_connection.return_value = MagicMock()
 
         response = client.get("/v1/health")
@@ -70,8 +49,8 @@ def test_health_check_healthy(client):
 
 
 def test_liveness_probe_answers_without_touching_dependencies(client):
-    with patch("src.api.routes.get_db_cursor", side_effect=AssertionError("no DB")), \
-         patch("src.api.routes.pika.BlockingConnection", side_effect=AssertionError("no broker")):
+    with patch("src.services.health_service.get_db_cursor", side_effect=AssertionError("no DB")), \
+         patch("src.services.health_service.pika.BlockingConnection", side_effect=AssertionError("no broker")):
         response = client.get("/v1/livez")
 
     assert response.status_code == 200
@@ -84,7 +63,7 @@ def test_health_check_database_unavailable(client):
         raise Exception("connection refused")
         yield  # pragma: no cover
 
-    with patch("src.api.routes.get_db_cursor", _broken_db_cursor):
+    with patch("src.services.health_service.get_db_cursor", _broken_db_cursor):
         response = client.get("/v1/health")
 
     assert response.status_code == 503
@@ -92,8 +71,8 @@ def test_health_check_database_unavailable(client):
 
 
 def test_health_check_broker_unavailable(client):
-    with patch("src.api.routes.get_db_cursor", _fake_db_cursor), \
-         patch("src.api.routes.pika.BlockingConnection", side_effect=Exception("broker unreachable")):
+    with patch("src.services.health_service.get_db_cursor", _fake_db_cursor), \
+         patch("src.services.health_service.pika.BlockingConnection", side_effect=Exception("broker unreachable")):
         response = client.get("/v1/health")
 
     assert response.status_code == 503
@@ -110,7 +89,7 @@ def test_trigger_lineup_rejects_missing_or_wrong_api_key(client):
         ],
     }
 
-    with patch("src.api.routes.pika.BlockingConnection") as mock_conn:
+    with patch("pika.BlockingConnection") as mock_conn:
         no_header_response = client.post(
             "/v1/trigger/lineup", json=payload, headers={"X-API-Key": ""}
         )
@@ -161,14 +140,13 @@ def test_trigger_draft_pick_discards_a_target_whose_slot_was_filled_mid_flight(c
         "league_id": "L1", "pick_number": 6,
     }
 
-    with patch("src.api.routes.pika.BlockingConnection", return_value=mock_connection), \
-         patch("src.api.routes._redis_client", return_value=mock_redis), \
-         patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(_espn_id_ok_cursor())):
+    with patch("pika.BlockingConnection", return_value=mock_connection), \
+         patch("src.services.trigger_service.get_redis_client", return_value=mock_redis), \
+         patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(_espn_id_ok_cursor())):
         response = client.post("/v1/trigger/draft-pick", json=payload)
 
     assert response.status_code == 409
     mock_channel.basic_publish.assert_not_called()
-    assert "draft:trigger:idempotency:L1:6:4046" not in mock_redis.store
 
 
 
@@ -189,37 +167,13 @@ def test_trigger_draft_pick_discards_a_pick_whose_deadline_has_passed(client):
         "expires_at": time.time() - 1,
     }
 
-    with patch("src.api.routes.pika.BlockingConnection", return_value=mock_connection), \
-         patch("src.api.routes._redis_client", return_value=mock_redis), \
-         patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(_espn_id_ok_cursor())):
+    with patch("pika.BlockingConnection", return_value=mock_connection), \
+         patch("src.services.trigger_service.get_redis_client", return_value=mock_redis), \
+         patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(_espn_id_ok_cursor())):
         response = client.post("/v1/trigger/draft-pick", json=payload)
 
     assert response.status_code == 409
     mock_channel.basic_publish.assert_not_called()
-    # Nothing was enqueued, so the claim must not block a caller that still has clock left.
-    assert "draft:trigger:idempotency:L1:5:4046" not in mock_redis.store
-
-
-
-
-def test_trigger_draft_pick_release_does_not_drop_a_retrys_fresh_claim(client):
-    """A blind DELETE would drop the claim a retry already took, letting a third request
-    enqueue the same action. The release is scoped to the releasing request's own token."""
-    mock_redis = _fake_redis()
-    mock_redis.store["draft:trigger:idempotency:L1:5:4046"] = "pending:someone-else"
-
-    with patch("src.api.routes._redis_client", return_value=mock_redis):
-        routes._release_idempotency_key("L1:5:4046", "my-token")
-
-    assert mock_redis.store["draft:trigger:idempotency:L1:5:4046"] == "pending:someone-else"
-
-
-
-
-
-
-
-
 
 
 
@@ -237,8 +191,8 @@ def test_trigger_draft_pick_rejects_the_real_stafford_bech_collision(client):
     cursor = MagicMock()
     cursor.fetchone.side_effect = [("Matthew Stafford",), ("Jack Bech",)]
 
-    with patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
-         patch("src.api.routes.pika.BlockingConnection") as mock_connection:
+    with patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
+         patch("pika.BlockingConnection") as mock_connection:
         response = client.post("/v1/trigger/draft-pick", json={
             "team_id": "7", "player_id": "12483", "name": "Jack Bech",
             "position": "WR", "pro_team": "NO",
@@ -259,8 +213,8 @@ def test_trigger_draft_pick_allows_the_same_id_when_the_payload_means_the_espn_p
     mock_connection = MagicMock()
     mock_connection.channel.return_value = mock_channel
 
-    with patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
-         patch("src.api.routes.pika.BlockingConnection", return_value=mock_connection):
+    with patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
+         patch("pika.BlockingConnection", return_value=mock_connection):
         response = client.post("/v1/trigger/draft-pick", json={
             "team_id": "7", "player_id": "12483", "name": "Matthew Stafford",
             "position": "QB", "pro_team": "LAR",
@@ -274,8 +228,8 @@ def test_trigger_draft_pick_rejects_internal_id_absent_from_the_crosswalk(client
     cursor = MagicMock()
     cursor.fetchone.side_effect = [None, ("Some Back",)]
 
-    with patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
-         patch("src.api.routes.pika.BlockingConnection") as mock_connection:
+    with patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
+         patch("pika.BlockingConnection") as mock_connection:
         response = client.post("/v1/trigger/draft-pick", json={
             "team_id": "7", "player_id": "4046", "name": "Some Back",
             "position": "RB", "pro_team": "KC",
@@ -294,8 +248,8 @@ def test_trigger_draft_pick_tolerates_name_punctuation_differences(client):
     mock_connection = MagicMock()
     mock_connection.channel.return_value = mock_channel
 
-    with patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
-         patch("src.api.routes.pika.BlockingConnection", return_value=mock_connection):
+    with patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
+         patch("pika.BlockingConnection", return_value=mock_connection):
         response = client.post("/v1/trigger/draft-pick", json={
             "team_id": "7", "player_id": "e-99", "name": "AJ Brown",
             "position": "WR", "pro_team": "PHI",
@@ -315,8 +269,8 @@ def test_trigger_draft_pick_allows_espn_id_whose_name_disagrees_with_no_internal
     mock_connection = MagicMock()
     mock_connection.channel.return_value = mock_channel
 
-    with patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
-         patch("src.api.routes.pika.BlockingConnection", return_value=mock_connection):
+    with patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
+         patch("pika.BlockingConnection", return_value=mock_connection):
         response = client.post("/v1/trigger/draft-pick", json={
             "team_id": "7", "player_id": "e-77", "name": "Some Back",
             "position": "RB", "pro_team": "KC",
@@ -335,8 +289,8 @@ def test_trigger_draft_pick_allows_id_absent_from_both_columns(client):
     mock_connection = MagicMock()
     mock_connection.channel.return_value = mock_channel
 
-    with patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
-         patch("src.api.routes.pika.BlockingConnection", return_value=mock_connection):
+    with patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
+         patch("pika.BlockingConnection", return_value=mock_connection):
         response = client.post("/v1/trigger/draft-pick", json={
             "team_id": "7", "player_id": "-16011", "name": "Ravens D/ST",
             "position": "DST", "pro_team": "BAL",
@@ -358,8 +312,8 @@ def test_trigger_draft_pick_fails_open_when_the_guard_lookup_errors(client):
     mock_connection = MagicMock()
     mock_connection.channel.return_value = mock_channel
 
-    with patch("src.api.routes.get_db_cursor", _broken_cursor), \
-         patch("src.api.routes.pika.BlockingConnection", return_value=mock_connection):
+    with patch("src.services.trigger_service.get_db_cursor", _broken_cursor), \
+         patch("pika.BlockingConnection", return_value=mock_connection):
         response = client.post("/v1/trigger/draft-pick", json={
             "team_id": "7", "player_id": "4046", "name": "Some Back",
             "position": "RB", "pro_team": "KC",
@@ -375,8 +329,8 @@ def test_trigger_draft_pick_rejects_a_known_internal_id_even_when_the_name_disag
     cursor = MagicMock()
     cursor.fetchone.side_effect = [None, ("Some Back",)]
 
-    with patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
-         patch("src.api.routes.pika.BlockingConnection") as mock_connection:
+    with patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
+         patch("pika.BlockingConnection") as mock_connection:
         response = client.post("/v1/trigger/draft-pick", json={
             "team_id": "7", "player_id": "4046", "name": "Sum Bakc",
             "position": "RB", "pro_team": "KC",
@@ -393,8 +347,8 @@ def test_trigger_draft_pick_rejects_a_colliding_id_named_by_its_generational_suf
     cursor = MagicMock()
     cursor.fetchone.side_effect = [("Matthew Stafford",), ("Jack Bech III",)]
 
-    with patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
-         patch("src.api.routes.pika.BlockingConnection") as mock_connection:
+    with patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
+         patch("pika.BlockingConnection") as mock_connection:
         response = client.post("/v1/trigger/draft-pick", json={
             "team_id": "7", "player_id": "12483", "name": "Jack Bech",
             "position": "WR", "pro_team": "NO",
@@ -405,7 +359,7 @@ def test_trigger_draft_pick_rejects_a_colliding_id_named_by_its_generational_suf
 
 
 def test_normalized_name_drops_generational_suffixes_but_never_the_last_token():
-    from src.api.routes import _normalized_name
+    from src.services.trigger_service import _normalized_name
 
     assert _normalized_name("Kenneth Walker III") == _normalized_name("Kenneth Walker")
     assert _normalized_name("A.J. Brown") == _normalized_name("AJ Brown")
@@ -423,8 +377,8 @@ def test_trigger_waiver_claim_allows_an_add_only_claim_with_no_drop_player(clien
 
     payload = {"team_id": "7", "player_id": "4046", "name": "Some Back", "team": "KC"}
 
-    with patch("src.api.routes.pika.BlockingConnection", return_value=mock_connection), \
-         patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(_espn_id_ok_cursor())):
+    with patch("pika.BlockingConnection", return_value=mock_connection), \
+         patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(_espn_id_ok_cursor())):
         response = client.post("/v1/trigger/waiver", json=payload)
 
     assert response.status_code == 202
@@ -445,8 +399,8 @@ def test_trigger_waiver_claim_rejects_the_real_stafford_bech_collision(client):
     cursor = MagicMock()
     cursor.fetchone.side_effect = [("Matthew Stafford",), ("Jack Bech",)]
 
-    with patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
-         patch("src.api.routes.pika.BlockingConnection") as mock_connection:
+    with patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
+         patch("pika.BlockingConnection") as mock_connection:
         response = client.post("/v1/trigger/waiver", json={
             "team_id": "7", "player_id": "12483", "name": "Jack Bech", "team": "NO",
         })
@@ -467,8 +421,8 @@ def test_trigger_waiver_claim_rejects_a_drop_player_id_absent_from_the_crosswalk
     # bare internal id with no espn_id row at all.
     cursor.fetchone.side_effect = [("Some Back",), None, None, ("Some Bench Guy",)]
 
-    with patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
-         patch("src.api.routes.pika.BlockingConnection") as mock_connection:
+    with patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
+         patch("pika.BlockingConnection") as mock_connection:
         response = client.post("/v1/trigger/waiver", json={
             "team_id": "7", "player_id": "4046", "name": "Some Back", "team": "KC",
             "drop_player_id": "9999",
@@ -486,8 +440,8 @@ def test_trigger_lineup_swap_rejects_an_internal_sleeper_drop_id(client):
     # drop 2216: no espn_id row, but an internal player_id row.
     cursor.fetchone.side_effect = [None, ("Some Starter",)]
 
-    with patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
-         patch("src.api.routes.pika.BlockingConnection") as mock_connection:
+    with patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
+         patch("pika.BlockingConnection") as mock_connection:
         response = client.post("/v1/trigger/lineup", json={
             "team_id": "8",
             "optimized_swaps": [{"drop_player_id": "2216", "add_player_id": "4983", "slot": "FLEX"}],
@@ -506,8 +460,8 @@ def test_trigger_lineup_swap_rejects_the_real_stafford_bech_collision(client):
     # drop 4046 resolves cleanly as an espn_id; add 12483 lives in both namespaces.
     cursor.fetchone.side_effect = [("Some Starter",), None, ("Matthew Stafford",), ("Jack Bech",)]
 
-    with patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
-         patch("src.api.routes.pika.BlockingConnection") as mock_connection:
+    with patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
+         patch("pika.BlockingConnection") as mock_connection:
         response = client.post("/v1/trigger/lineup", json={
             "team_id": "8",
             "optimized_swaps": [{
@@ -530,8 +484,8 @@ def test_trigger_lineup_swap_allows_the_colliding_id_when_the_name_is_the_espn_p
     mock_connection = MagicMock()
     mock_connection.channel.return_value = mock_channel
 
-    with patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
-         patch("src.api.routes.pika.BlockingConnection", return_value=mock_connection):
+    with patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
+         patch("pika.BlockingConnection", return_value=mock_connection):
         response = client.post("/v1/trigger/lineup", json={
             "team_id": "8",
             "optimized_swaps": [{
@@ -552,8 +506,8 @@ def test_trigger_lineup_swap_allows_unnamed_espn_ids_from_the_web_ui(client):
     mock_connection = MagicMock()
     mock_connection.channel.return_value = mock_channel
 
-    with patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
-         patch("src.api.routes.pika.BlockingConnection", return_value=mock_connection):
+    with patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
+         patch("pika.BlockingConnection", return_value=mock_connection):
         response = client.post("/v1/trigger/lineup", json={
             "team_id": "8",
             "optimized_swaps": [{"drop_player_id": "4046", "add_player_id": "4983", "slot": "FLEX"}],
@@ -580,7 +534,7 @@ def test_record_bot_decision_commits_the_insert_through_the_real_cursor_helper()
 
     with patch("src.database.db_pool") as mock_pool:
         mock_pool.getconn.return_value = conn
-        routes._record_bot_decision(
+        bot_decision_service.record_bot_decision(
             tracking_id="t-1", bot_name="waiver_sniper", action="waiver_claim", team_id="7",
             target_player_id="4046", decision_inputs={"season": 2026, "week": 4},
         )
@@ -609,10 +563,10 @@ def test_record_bot_decision_failure_is_logged_as_error_and_marked_on_the_span(c
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
 
-    with patch("src.api.routes.get_db_cursor", _broken_db_cursor), \
-         caplog.at_level("ERROR", logger="GatewayRoutes"), \
+    with patch("src.services.bot_decision_service.get_db_cursor", _broken_db_cursor), \
+         caplog.at_level("ERROR", logger="BotDecisionService"), \
          provider.get_tracer("test").start_as_current_span("POST /v1/trigger/lineup"):
-        routes._record_bot_decision(
+        bot_decision_service.record_bot_decision(
             tracking_id="t-2", bot_name="lineup_bot", action="lineup_swap", team_id="8",
         )
 
@@ -643,13 +597,13 @@ def test_record_bot_decision_stays_fail_open_when_telemetry_itself_raises():
 
     broken_span = MagicMock()
     # Keeps src/telemetry.py's TraceIdLogFilter (which also calls get_current_span) working.
-    broken_span.get_span_context.return_value = routes.trace.INVALID_SPAN_CONTEXT
+    broken_span.get_span_context.return_value = bot_decision_service.trace.INVALID_SPAN_CONTEXT
     broken_span.record_exception.side_effect = RuntimeError("exporter blew up")
     broken_span.set_attribute.side_effect = RuntimeError("exporter blew up")
 
-    with patch("src.api.routes.get_db_cursor", _broken_db_cursor), \
-         patch.object(routes.trace, "get_current_span", return_value=broken_span):
-        routes._record_bot_decision(
+    with patch("src.services.bot_decision_service.get_db_cursor", _broken_db_cursor), \
+         patch.object(bot_decision_service.trace, "get_current_span", return_value=broken_span):
+        bot_decision_service.record_bot_decision(
             tracking_id="t-3", bot_name="waiver_sniper", action="waiver_claim", team_id="7",
         )
 
@@ -669,8 +623,8 @@ def test_trigger_waiver_claim_allows_a_drop_player_id_known_to_espn(client):
     mock_connection = MagicMock()
     mock_connection.channel.return_value = mock_channel
 
-    with patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
-         patch("src.api.routes.pika.BlockingConnection", return_value=mock_connection):
+    with patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(cursor)), \
+         patch("pika.BlockingConnection", return_value=mock_connection):
         response = client.post("/v1/trigger/waiver", json={
             "team_id": "7", "player_id": "4046", "name": "Some Back", "team": "KC",
             "drop_player_id": "9999",
@@ -699,9 +653,9 @@ def _namespace_ok_cursor():
 
 
 def _post_lineup(client, mock_connection, mock_redis, payload=LINEUP_KEYED_PAYLOAD):
-    with patch("src.api.routes.pika.BlockingConnection", return_value=mock_connection), \
-         patch("src.api.routes._redis_client", return_value=mock_redis), \
-         patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(_namespace_ok_cursor())):
+    with patch("pika.BlockingConnection", return_value=mock_connection), \
+         patch("src.services.trigger_service.get_redis_client", return_value=mock_redis), \
+         patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(_namespace_ok_cursor())):
         return client.post("/v1/trigger/lineup", json=payload)
 
 
@@ -720,16 +674,16 @@ def isolate_durable_storage_for_identity_tests(request):
     # These tests exercise namespace/auth guards; persistence and broker delivery have
     # dedicated transactional tests in test_dashboard_ux.py and test_queue_declarations.py.
     if any(word in request.node.name for word in ('allows', 'tolerates_name', 'guard_lookup_errors')):
-        with patch('src.api.routes._accept_durable', return_value={'status':'accepted','tracking_id':'identity-test'}):
+        with patch('src.services.trigger_service.accept_durable', return_value={'status':'accepted','tracking_id':'identity-test'}):
             yield
     else:
         yield
 
 
 @pytest.mark.parametrize('queue,payload',[
-    ('waiver_actions',routes.WaiverTriggerPayload(team_id='8',player_id='4046',name='Player',team='KC')),
-    ('lineup_updates',routes.LineupTriggerPayload(team_id='8',optimized_swaps=[{'add_player_id':'4046','drop_player_id':'9999','slot':'RB'}])),
-    ('draft_targets',routes.DraftPickTriggerPayload(team_id='8',player_id='4046',name='Player',position='RB',pro_team='KC')),
+    ('waiver_actions',triggers.WaiverTriggerPayload(team_id='8',player_id='4046',name='Player',team='KC')),
+    ('lineup_updates',triggers.LineupTriggerPayload(team_id='8',optimized_swaps=[{'add_player_id':'4046','drop_player_id':'9999','slot':'RB'}])),
+    ('draft_targets',triggers.DraftPickTriggerPayload(team_id='8',player_id='4046',name='Player',position='RB',pro_team='KC')),
 ])
 def test_acceptance_persists_before_delivery_and_returns_original_identity(queue,payload):
     order=[]
@@ -738,33 +692,31 @@ def test_acceptance_persists_before_delivery_and_returns_original_identity(queue
     def publish(identity):
         assert identity=='original-action';order.append('publish')
     with patch('src.services.activity_service.create_action',side_effect=create),patch('src.services.activity_runner.publish_one',side_effect=publish):
-        result=routes._accept_durable(queue,payload)
+        result=trigger_service.accept_durable(queue,payload)
     assert order==['persist','publish']
     assert result['tracking_id']=='original-action'
 
 
 def test_durable_storage_failure_does_not_publish():
-    from fastapi import HTTPException
-    payload=routes.WaiverTriggerPayload(team_id='8',player_id='4046',name='Player',team='KC')
+    payload=triggers.WaiverTriggerPayload(team_id='8',player_id='4046',name='Player',team='KC')
     with patch('src.services.activity_service.create_action',side_effect=RuntimeError('DB down')),patch('src.services.activity_runner.publish_one') as publish:
-        with pytest.raises(HTTPException) as error: routes._accept_durable('waiver_actions',payload)
-        assert error.value.status_code==503
+        with pytest.raises(trigger_service.TrackingUnavailableError): trigger_service.accept_durable('waiver_actions',payload)
         publish.assert_not_called()
 
 
 def test_broker_failure_keeps_durable_action_accepted():
-    payload=routes.WaiverTriggerPayload(team_id='8',player_id='4046',name='Player',team='KC')
+    payload=triggers.WaiverTriggerPayload(team_id='8',player_id='4046',name='Player',team='KC')
     with patch('src.services.activity_service.create_action',return_value='saved'),patch('src.services.activity_runner.publish_one',side_effect=RuntimeError('broker down')):
-        assert routes._accept_durable('waiver_actions',payload)['tracking_id']=='saved'
+        assert trigger_service.accept_durable('waiver_actions',payload)['tracking_id']=='saved'
 
 
 def test_new_actions_keep_decision_audit_and_duplicates_do_not_repeat_it():
-    payload=routes.WaiverTriggerPayload(team_id='8',player_id='4046',name='Player',team='KC',decision_inputs={'week':5})
-    with patch('src.services.activity_service.create_action',side_effect=lambda q,b,i,depends_on=None:i),patch('src.services.activity_runner.publish_one'),patch('src.api.routes._record_bot_decision') as audit:
-        routes._accept_durable('waiver_actions',payload)
+    payload=triggers.WaiverTriggerPayload(team_id='8',player_id='4046',name='Player',team='KC',decision_inputs={'week':5})
+    with patch('src.services.activity_service.create_action',side_effect=lambda q,b,i,depends_on=None:i),patch('src.services.activity_runner.publish_one'),patch('src.services.trigger_service.record_bot_decision') as audit:
+        trigger_service.accept_durable('waiver_actions',payload)
         assert audit.call_args.kwargs['decision_inputs']=={'week':5}
-    with patch('src.services.activity_service.create_action',return_value='previous'),patch('src.services.activity_runner.publish_one'),patch('src.api.routes._record_bot_decision') as audit:
-        routes._accept_durable('waiver_actions',payload)
+    with patch('src.services.activity_service.create_action',return_value='previous'),patch('src.services.activity_runner.publish_one'),patch('src.services.trigger_service.record_bot_decision') as audit:
+        trigger_service.accept_durable('waiver_actions',payload)
         audit.assert_not_called()
 
 
@@ -790,10 +742,10 @@ def _post_lineup_capturing(client, payload, cursor=None):
         captured["queue"], captured["body"] = queue, body
         return identity
 
-    with patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(cursor or _namespace_ok_cursor())), \
+    with patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(cursor or _namespace_ok_cursor())), \
          patch("src.services.activity_service.create_action", side_effect=create), \
          patch("src.services.activity_runner.publish_one") as publish, \
-         patch("src.api.routes._record_bot_decision") as audit:
+         patch("src.services.trigger_service.record_bot_decision") as audit:
         response = client.post("/v1/trigger/lineup", json=payload)
     captured["publish"], captured["audit"] = publish, audit
     return response, captured
@@ -846,7 +798,7 @@ def test_trigger_lineup_publishes_ir_and_activate_entries_in_order(client):
 def test_create_action_strips_decision_inputs_from_ir_entries_on_the_queue_body():
     cursor = MagicMock()
     cursor.fetchone.return_value = ("t-1",)
-    body = routes.LineupTriggerPayload(team_id="8", optimized_swaps=[IR_ENTRY]).model_dump()
+    body = triggers.LineupTriggerPayload(team_id="8", optimized_swaps=[IR_ENTRY]).model_dump()
     from src.services import activity_service
 
     with patch.object(activity_service, "get_db_cursor", lambda: _fake_db_cursor(cursor)), \
@@ -913,7 +865,7 @@ def test_trigger_lineup_records_a_slot_move_as_its_own_bot_decision(client):
 def test_slot_move_cannot_target_ir_or_an_empty_slot(slot):
     # Moving into IR needs the injury check, which only the dedicated 'ir' kind carries.
     with pytest.raises(ValueError):
-        routes.LineupTriggerPayload(
+        triggers.LineupTriggerPayload(
             team_id="8", optimized_swaps=[{"kind": "move", "player_id": "4361741", "slot": slot}],
         )
 
@@ -932,11 +884,11 @@ def test_trigger_lineup_slot_move_rejects_an_internal_player_id(client):
 
 
 def test_trigger_lineup_duplicate_ir_submission_records_no_bot_decisions():
-    payload = routes.LineupTriggerPayload(team_id="8", optimized_swaps=[IR_ENTRY])
+    payload = triggers.LineupTriggerPayload(team_id="8", optimized_swaps=[IR_ENTRY])
     with patch("src.services.activity_service.create_action", return_value="previous"), \
          patch("src.services.activity_runner.publish_one"), \
-         patch("src.api.routes._record_bot_decision") as audit:
-        result = routes._accept_durable("lineup_updates", payload)
+         patch("src.services.trigger_service.record_bot_decision") as audit:
+        result = trigger_service.accept_durable("lineup_updates", payload)
 
     assert result["status"] == "duplicate"
     audit.assert_not_called()
@@ -1018,10 +970,10 @@ def test_trigger_lineup_ir_entry_requires_the_api_key(client):
 
 def test_acceptance_persists_an_ir_payload_before_delivery():
     order = []
-    payload = routes.LineupTriggerPayload(team_id="8", optimized_swaps=[IR_ENTRY, ACTIVATE_ENTRY])
+    payload = triggers.LineupTriggerPayload(team_id="8", optimized_swaps=[IR_ENTRY, ACTIVATE_ENTRY])
     with patch("src.services.activity_service.create_action", side_effect=lambda q, b, i, depends_on=None: order.append("persist") or "original"), \
          patch("src.services.activity_runner.publish_one", side_effect=lambda i: order.append("publish")):
-        result = routes._accept_durable("lineup_updates", payload)
+        result = trigger_service.accept_durable("lineup_updates", payload)
 
     assert order == ["persist", "publish"]
     assert result["tracking_id"] == "original"
@@ -1049,12 +1001,12 @@ def _post_waiver_capturing(client, payload, parent=IR_PARENT):
         captured.update(queue=queue, body=body, kwargs=kwargs)
         return identity
 
-    with patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(_namespace_ok_cursor())), \
-         patch("src.api.routes._reject_player_rostered_elsewhere"), \
+    with patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(_namespace_ok_cursor())), \
+         patch("src.services.trigger_service.reject_player_rostered_elsewhere"), \
          patch("src.services.activity_service._load_dependency_parent", return_value=parent), \
          patch("src.services.activity_service.create_action", side_effect=create), \
          patch("src.services.activity_runner.publish_one") as publish, \
-         patch("src.api.routes._record_bot_decision"):
+         patch("src.services.trigger_service.record_bot_decision"):
         response = client.post("/v1/trigger/waiver", json=payload)
     captured["publish"] = publish
     return response, captured
@@ -1108,8 +1060,8 @@ def test_chained_claim_needs_a_live_ir_move_for_the_same_team(client, parent, st
 
 
 def test_chained_claim_fails_closed_when_the_ir_move_cannot_be_read(client):
-    with patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(_namespace_ok_cursor())), \
-         patch("src.api.routes._reject_player_rostered_elsewhere"), \
+    with patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(_namespace_ok_cursor())), \
+         patch("src.services.trigger_service.reject_player_rostered_elsewhere"), \
          patch("src.services.activity_service._load_dependency_parent", side_effect=RuntimeError("db down")), \
          patch("src.services.activity_service.create_action") as create:
         response = client.post("/v1/trigger/waiver", json=CHAINED_CLAIM)
@@ -1120,8 +1072,8 @@ def test_chained_claim_fails_closed_when_the_ir_move_cannot_be_read(client):
 
 def test_a_duplicate_chained_claim_does_not_name_a_parent_it_may_not_be_held_on(client):
     """The stored claim may be held on an earlier IR move than the one this replay sent."""
-    with patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(_namespace_ok_cursor())), \
-         patch("src.api.routes._reject_player_rostered_elsewhere"), \
+    with patch("src.services.trigger_service.get_db_cursor", lambda: _fake_db_cursor(_namespace_ok_cursor())), \
+         patch("src.services.trigger_service.reject_player_rostered_elsewhere"), \
          patch("src.services.activity_service._load_dependency_parent", return_value=IR_PARENT), \
          patch("src.services.activity_service.create_action", return_value="earlier-claim"), \
          patch("src.services.activity_runner.publish_one") as publish:

@@ -15,10 +15,13 @@ import uuid
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
+import pika
+from opentelemetry import propagate
 from pydantic import ValidationError
 
-from src.queue_contracts import TRADE_RESPONSES, TRADE_NEGOTIATIONS
+from src.queue_contracts import AMQP_URL, TRADE_RESPONSES, TRADE_NEGOTIATIONS
 from src.database import get_db_cursor
+from src.services.bot_decision_service import record_bot_decision
 from src.schemas.trade_inbox import (
     IncomingEvaluation,
     InboxScore,
@@ -27,6 +30,8 @@ from src.schemas.trade_inbox import (
 )
 
 logger = logging.getLogger("TradeInboxService")
+# Ceiling on any single broker operation for a deadline-carrying request.
+BROKER_SOCKET_TIMEOUT_SECONDS = 10.0
 ROW_COLUMNS = (
     "id",
     "status",
@@ -818,8 +823,6 @@ def counter(tx, approved_by, week, *, review_token):
 def _request_publication(
     tx, kind, approved_by, review_token, *, action=None, comment=None, week=None
 ):
-    from src.api import routes
-
     league, team = _scope()
     approved_by = _approver(approved_by)
     if kind == "decision" and action not in ("accept", "decline"):
@@ -951,7 +954,7 @@ def _request_publication(
         if kind == "decision":
             claim.update(decision_key=key, action=action)
         _save_publication(cursor, row["id"], key, claim)
-        routes._record_bot_decision(
+        record_bot_decision(
             tracking_id=tracking_id,
             bot_name="trade_inbox",
             action=f"trade_inbox_{action if kind == 'decision' else 'counter'}",
@@ -965,22 +968,39 @@ def _request_publication(
     return _publish(league, tx, key, claim, queue, payload)
 
 
-def _publish(league, tx, key, claim, queue, payload):
-    from src.api import routes
+# Pika raises these before any frame reaches the socket, so no message can exist.
+PRE_WRITE_BROKER_ERRORS = (
+    pika.exceptions.ChannelWrongStateError,
+    pika.exceptions.ConnectionWrongStateError,
+)
 
+
+def _close_broker_connection(connection) -> None:
+    """Best-effort close. Already-closed connections raise from pika rather than no-op, and a
+    failure to close must never mask the real outcome of the request."""
+    if connection is None:
+        return
+    try:
+        if connection.is_open:
+            connection.close()
+    except Exception as e:
+        logger.warning(f"Could not close broker connection cleanly: {e}")
+
+
+def _publish(league, tx, key, claim, queue, payload):
     # The claim was committed before this point: rollback after a successful send would
     # allow a second publication of an irreversible response.
     connection, attempted = None, False
     try:
-        params = routes.pika.URLParameters(routes.AMQP_URL)
-        params.socket_timeout = routes.BROKER_SOCKET_TIMEOUT_SECONDS
-        params.blocked_connection_timeout = routes.BROKER_SOCKET_TIMEOUT_SECONDS
-        connection = routes.pika.BlockingConnection(params)
+        params = pika.URLParameters(AMQP_URL)
+        params.socket_timeout = BROKER_SOCKET_TIMEOUT_SECONDS
+        params.blocked_connection_timeout = BROKER_SOCKET_TIMEOUT_SECONDS
+        connection = pika.BlockingConnection(params)
         channel = connection.channel()
         channel.confirm_delivery()
         channel.queue_declare(queue=queue, durable=True)
         carrier = {}
-        routes.propagate.inject(carrier)
+        propagate.inject(carrier)
         body = json.dumps({**payload, "traceparent": carrier.get("traceparent")})
         attempted = True
         channel.basic_publish(
@@ -988,18 +1008,18 @@ def _publish(league, tx, key, claim, queue, payload):
             routing_key=queue,
             body=body,
             mandatory=True,
-            properties=routes.pika.BasicProperties(
+            properties=pika.BasicProperties(
                 delivery_mode=2, content_type="application/json", headers=carrier
             ),
         )
     except Exception as error:
-        if not attempted or isinstance(error, routes.PRE_WRITE_BROKER_ERRORS):
+        if not attempted or isinstance(error, PRE_WRITE_BROKER_ERRORS):
             _finish_publication(league, tx, key, claim, "failed_before_publish")
         raise PublishUnavailable(
             "Publication failed; an uncertain outcome requires reconciliation before retrying."
         ) from error
     finally:
-        routes._close_broker_connection(connection)
+        _close_broker_connection(connection)
     _finish_publication(league, tx, key, claim, "queued")
     return _receipt(tx, claim)
 
@@ -1016,8 +1036,6 @@ def retry_decision(
     - the response's decision key must still match the stored offer;
     - no other publication may be uncertain, except earlier queued sends of this decision.
     """
-    from src.api import routes
-
     league, team = _scope()
     approved_by = _approver(approved_by)
     if type(of_claim_id) is not int or of_claim_id < 1:
@@ -1111,7 +1129,7 @@ def retry_decision(
             verified_not_answered=verified_not_answered is True,
         )
         _save_publication(cursor, row["id"], publication_key, claim)
-        routes._record_bot_decision(
+        record_bot_decision(
             tracking_id=tracking_id,
             bot_name="trade_inbox",
             action=f"trade_inbox_retry_{action}",

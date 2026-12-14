@@ -49,7 +49,7 @@ AREAS = [
     ("Other", "Chat and health", ("/v1/chat", "/v1/health", "/v1/livez")),
 ]
 
-# Queue each endpoint publishes to, checked against src/api/routes.py,
+# Queue each endpoint publishes to, checked against src/services/trigger_service.py,
 # src/services/trade_offer_service.py (job_runs, through jobs_service.start_run) and
 # src/services/trade_inbox_service.py.
 QUEUES = {

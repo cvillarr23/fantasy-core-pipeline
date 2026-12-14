@@ -62,7 +62,7 @@ def publish_one(identity=None):
             action_id, queue, body, depends_on = row
             if isinstance(body, str):
                 body = json.loads(body)
-            from src.api.routes import _pick_slot_already_filled
+            from src.services.trigger_service import pick_slot_already_filled
 
             connection = _broker_connection(AMQP_URL)
             channel = _confirmed_channel(connection, queue)
@@ -71,7 +71,7 @@ def publish_one(identity=None):
                     body.get("expires_at") is not None
                     and time.time() >= body["expires_at"]
                 )
-                or _pick_slot_already_filled(
+                or pick_slot_already_filled(
                     body.get("league_id"), body.get("pick_number")
                 )
             )

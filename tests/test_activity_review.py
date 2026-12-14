@@ -3,23 +3,22 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 import pytest
-from fastapi import HTTPException
 from src.services import activity_runner as runner, activity_service as activity, league_dashboard, read_cache, llm_history
-from src.api import routes
+from src.schemas import triggers
+from src.services import trigger_service
 
 
 def test_draft_broker_failure_remains_retryable_with_durable_identity():
-    payload = routes.DraftPickTriggerPayload(team_id='8',player_id='1',name='Player',position='RB',pro_team='KC',idempotency_key='pick')
+    payload = triggers.DraftPickTriggerPayload(team_id='8',player_id='1',name='Player',position='RB',pro_team='KC',idempotency_key='pick')
     with patch.object(activity,'create_action',return_value='saved'),patch.object(runner,'publish_one',side_effect=RuntimeError('broker')):
-        with pytest.raises(HTTPException) as error:
-            routes._accept_durable('draft_targets',payload)
-        assert error.value.status_code == 503
+        with pytest.raises(trigger_service.DraftTargetUndeliveredError):
+            trigger_service.accept_durable('draft_targets',payload)
 
 
 def test_duplicate_acceptance_is_explicit():
-    payload=routes.WaiverTriggerPayload(team_id='8',player_id='1',name='Player',team='KC')
+    payload=triggers.WaiverTriggerPayload(team_id='8',player_id='1',name='Player',team='KC')
     with patch.object(activity,'create_action',return_value='original'),patch.object(runner,'publish_one'):
-        assert routes._accept_durable('waiver_actions',payload)['status']=='duplicate'
+        assert trigger_service.accept_durable('waiver_actions',payload)['status']=='duplicate'
 
 
 def test_new_week_scopes_reused_key():

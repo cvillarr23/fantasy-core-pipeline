@@ -6,7 +6,7 @@ from src.services.activity_runner import publish_job_run, publish_one
 def test_outbox_confirms_delivery_without_redeclaring_queue(queue):
     cursor=MagicMock();cursor.fetchone.return_value=('id',queue,{'tracking_id':'id'},None)
     connection=MagicMock();channel=connection.channel.return_value
-    with patch('src.services.activity_runner.get_db_cursor') as db,patch('src.services.activity_runner.pika.BlockingConnection',return_value=connection),patch('src.api.routes._pick_slot_already_filled',return_value=False):
+    with patch('src.services.activity_runner.get_db_cursor') as db,patch('src.services.activity_runner.pika.BlockingConnection',return_value=connection),patch('src.services.trigger_service.pick_slot_already_filled',return_value=False):
         db.return_value.__enter__.return_value=cursor
         assert publish_one('id')
     channel.queue_declare.assert_called_once_with(queue=queue,passive=True)

@@ -248,7 +248,7 @@ def boundary(monkeypatch):
         patch.object(service, "get_db_cursor", transaction),
         patch.object(service, "_read_offers", side_effect=read),
         patch.object(service, "_save_approval", side_effect=update),
-        patch("src.api.routes._record_bot_decision") as audit,
+        patch("src.services.trade_offer_service.record_bot_decision") as audit,
         patch.object(jobs_service, "start_run", fake_start_run()) as start_run,
         patch.object(service, "Runs", approvals.runs_class()),
         patch.object(approval_service, "resolve_approval", side_effect=approvals.resolve),
@@ -687,12 +687,12 @@ def test_list_invalid_filters(client, query):
 
 
 def test_transactional_audit_failure_propagates():
-    from src.api.routes import _record_bot_decision
+    from src.services.bot_decision_service import record_bot_decision
 
     cursor = MagicMock()
     cursor.execute.side_effect = RuntimeError("audit failed")
     with pytest.raises(RuntimeError):
-        _record_bot_decision(
+        record_bot_decision(
             tracking_id="test",
             bot_name="trade_builder",
             action="trade_offer",

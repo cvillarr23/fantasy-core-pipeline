@@ -62,7 +62,7 @@ def db(postgres, monkeypatch):  # noqa: F811
         patch.object(approval_service, "get_db_cursor", cursor_context),
         patch.object(service, "get_db_cursor", cursor_context),
         patch.object(jobs_service, "_catalog", trade_catalog),
-        patch("src.api.routes._record_bot_decision"),
+        patch("src.services.trade_offer_service.record_bot_decision"),
     ):
         yield postgres, cursor_context
 

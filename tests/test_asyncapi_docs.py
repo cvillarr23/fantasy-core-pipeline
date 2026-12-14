@@ -9,6 +9,8 @@ import pytest
 import yaml
 
 from src.api import routes
+from src.schemas import triggers
+from src.services import trigger_service
 from src.launcher.events import emit_event
 from src.queue_contracts import PUBLISHED_EXCHANGES, PUBLISHED_QUEUES
 from src.services import activity_service, activity_runner
@@ -52,7 +54,7 @@ def test_examples_validate():
     [
         (
             "lineup_updates",
-            routes.LineupTriggerPayload,
+            triggers.LineupTriggerPayload,
             dict(
                 team_id="example-team",
                 optimized_swaps=[
@@ -84,7 +86,7 @@ def test_examples_validate():
         ),
         (
             "waiver_actions",
-            routes.WaiverTriggerPayload,
+            triggers.WaiverTriggerPayload,
             dict(
                 team_id="example-team",
                 player_id="espn-a",
@@ -99,7 +101,7 @@ def test_examples_validate():
         ),
         (
             "draft_targets",
-            routes.DraftPickTriggerPayload,
+            triggers.DraftPickTriggerPayload,
             dict(
                 team_id="example-team",
                 player_id="espn-a",
@@ -122,14 +124,14 @@ def test_trigger_outbox_payloads(queue, model, values, name, monkeypatch):
     # Run API serialization and durable outbox creation, then the actual broker send.
     with patch.object(activity_service, "get_db_cursor") as db, patch.object(
         activity_runner, "publish_one"
-    ), patch.object(routes, "_record_bot_decision"), patch.object(
-        routes, "_reject_internal_player_id"
+    ), patch.object(trigger_service, "record_bot_decision"), patch.object(
+        trigger_service, "reject_internal_player_id"
     ), patch.object(
-        routes, "_reject_player_rostered_elsewhere"
+        trigger_service, "reject_player_rostered_elsewhere"
     ), patch.object(
-        routes, "_ir_move_to_wait_for", return_value="parent"
+        trigger_service, "ir_move_to_wait_for", return_value="parent"
     ), patch.object(
-        routes, "_pick_slot_already_filled", return_value=False
+        trigger_service, "pick_slot_already_filled", return_value=False
     ):
         db.return_value.__enter__.return_value = cursor
         {
@@ -148,7 +150,7 @@ def test_trigger_outbox_payloads(queue, model, values, name, monkeypatch):
     connection = MagicMock()
     with patch.object(activity_runner, "get_db_cursor") as db, patch.object(
         activity_runner.pika, "BlockingConnection", return_value=connection
-    ), patch.object(routes, "_pick_slot_already_filled", return_value=False):
+    ), patch.object(trigger_service, "pick_slot_already_filled", return_value=False):
         db.return_value.__enter__.return_value = cursor
         assert activity_runner.publish_one("tracking")
     send = connection.channel.return_value.basic_publish.call_args.kwargs

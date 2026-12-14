@@ -21,6 +21,7 @@ from pydantic import ValidationError
 from src.database import get_db_cursor
 from src.launcher.runs import Runs
 from src.services import approval_service, jobs_service
+from src.services.bot_decision_service import record_bot_decision
 from src.services.espn_ownership import load_espn_ownership
 from src.schemas.trade import ProposalEvaluation
 
@@ -409,9 +410,6 @@ def _claim_approval(key, approved_by, message):
 
     Returns the stored receipt for an offer that is already approved, else the Claim to send.
     """
-    # Imported lazily: routes owns the established bot_decisions audit conventions.
-    from src.api import routes
-
     with get_db_cursor() as cursor:
         # Same key and locking primitive as the worker's live-submit claim.
         cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (key,))
@@ -549,7 +547,7 @@ def _claim_approval(key, approved_by, message):
                 payload[field] = offer[field]
         approval["payload"] = payload
         _save_approval(cursor, row["id"], "approval_pending", approval)
-        routes._record_bot_decision(
+        record_bot_decision(
             tracking_id=tracking_id,
             bot_name="trade_builder",
             action="trade_offer",

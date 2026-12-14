@@ -146,8 +146,8 @@ def boundary(monkeypatch):
         patch.object(service, "_save_triage", side_effect=triage_save),
         patch.object(service, "_worker_response_exists", return_value=False),
         patch.object(service, "_now", return_value=NOW),
-        patch("src.api.routes._record_bot_decision") as audit,
-        patch("src.api.routes.pika.BlockingConnection") as connection,
+        patch("src.services.trade_inbox_service.record_bot_decision") as audit,
+        patch("src.services.trade_inbox_service.pika.BlockingConnection") as connection,
     ):
         yield rows, connection, audit, cursor
 

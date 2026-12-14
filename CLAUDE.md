@@ -13,8 +13,9 @@
   Tests that build a `TestClient` must patch `src.api.main.run_migrations` first (see the
   `client` fixture in `tests/test_routes.py`) — patch it at the `src.api.main` import site,
   not `src.migrations`, since `main.py` imports the function by reference.
-- Mock `pika.BlockingConnection` (patch `src.api.routes.pika.BlockingConnection`) for any
-  route that touches RabbitMQ — no local broker is assumed to be running.
+- Mock `pika.BlockingConnection` at the module that opens the connection (e.g.
+  `src.services.activity_runner.pika.BlockingConnection`, `src.services.health_service...`)
+  for any path that touches RabbitMQ — no local broker is assumed to be running.
 - Run the suite with:
   ```bash
   DB_PASSWORD=test pytest tests/
@@ -154,11 +155,16 @@
   for both the dedicated `tests/test_<domain>_service.py` unit tests and the
   `tests/test_<domain>_routes.py` end-to-end route tests, which keep exercising the real
   service and just mock the DB underneath it.
-- Known follow-up, not yet migrated to this pattern: `src/api/routes.py` (AMQP publish +
-  Redis idempotency logic inline in the `/trigger/*` handlers) and `src/api/draft.py`
-  (Redis draft state and SQL inline; its runs go through `draft_run_service`) — both mix in
-  non-SQL orchestration concerns, not just SQL-behind-a-service, so migrating them needs
-  its own design pass rather than a mechanical extraction. Tracked as separate issues.
+- `/v1/trigger/*` handlers call `src/services/trigger_service.py` (`submit_lineup`,
+  `submit_waiver_claim`, `submit_draft_pick`); payloads live in `src/schemas/triggers.py`
+  and `routes.TRIGGER_ERROR_STATUS` maps the service's exceptions to status codes. Every
+  accepted action goes through `trigger_service.accept_durable`, in this order: persist
+  (`activity_service.create_action`, which also owns idempotency), link the calling run,
+  record `bot_decisions` (`bot_decision_service.record_bot_decision`, also used by the trade
+  offer and inbox approvals), then one `activity_runner.publish_one` attempt.
+- Known follow-up, not yet migrated to this pattern: `src/api/draft.py` (Redis draft state
+  and SQL inline; its runs go through `draft_run_service`) — it mixes in non-SQL
+  orchestration concerns, so migrating it needs its own design pass. Tracked separately.
 - `src/api/routes.py`'s three `/v1/trigger/*` routes (`lineup`, `waiver`, `draft-pick`)
   require an `X-API-Key` header (`require_trigger_api_key` dependency), checked against
   `TRIGGER_API_KEY` — injected from the secret store in deployed environments, no default.
@@ -399,15 +405,15 @@
   `evaluate_lineup`, whose internal ids the matchup badge and rumor matching rely on. A swap
   with no espn_id is skipped with a warning; if swaps were proposed but none resolve,
   `InsufficientLineupInputError` makes the Job exit 1, distinct from a zero-swap "already
-  optimal" run. `/v1/trigger/lineup` runs `_reject_internal_player_id` on every swap id
+  optimal" run. `/v1/trigger/lineup` runs `trigger_service.reject_internal_player_id` on every swap id
   (names optional, since the web UI sends bare ESPN ids).
 - Publishing is **retried and idempotent**. `publish_lineup_swaps` sends an
   `idempotency_key` from `lineup_idempotency_key` (hash of `JOB_NAME` + team + season/week +
   the resolved swaps) through `trigger_client.post_trigger_idempotent`. That retries
   connection errors, timeouts and 5xx (6 attempts, 5s doubling to 30s, which outlasts an API
-  rollout), never a 4xx. `/v1/trigger/lineup` reuses draft-pick's claim/mark/release helpers
-  under the `lineup:` Redis namespace (`LINEUP_TRIGGER_IDEMPOTENCY_TTL_SECONDS`, 30 min): a
-  repeat returns `status: "duplicate"`, an in-flight claim 503s. `JOB_NAME` comes from the
+  rollout), never a 4xx. `activity_service.create_action` dedupes the key per league and
+  queue (`IDEMPOTENCY_TTL_SECONDS`, 30 min for lineup): a repeat returns
+  `status: "duplicate"` with the original tracking id. `JOB_NAME` comes from the
   CronJob's downward API (the Job runs with
   `restartPolicy: Never`), so pod retries within one Job dedupe while every new Job
   publishes. Callers without a key (the web UI) are unchanged.
@@ -525,7 +531,7 @@
 - `tracking_id` (UUID in the AMQP JSON body, human/log-facing, unchanged by this ticket)
   and the W3C `traceparent` (injected into `pika.BasicProperties(headers=...)` via
   `opentelemetry.propagate.inject()`, machine-facing) are two separate, deliberately
-  non-unified identifiers in `src/api/routes.py` — don't conflate them. Consuming the
+  non-unified identifiers (`traceparent` is set in `trigger_service.accept_durable`) — don't conflate them. Consuming the
   `traceparent` header to link a `fantasy-browser-worker` span into this trace is
   WORKER-09, not implemented in this repo.
 - `draft_matrix.py`'s `hold_and_publish` runs on a daemon `threading.Thread` spawned by
