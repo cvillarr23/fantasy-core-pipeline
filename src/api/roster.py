@@ -6,32 +6,17 @@ src/api/players.py's pattern for splitting a REST surface out of the MCP-only la
 """
 import logging
 import os
-from typing import Dict, Optional
+from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
-
 from src.api.trade import _raise_for_trade_read_error
+from src.schemas.roster import RosterDeficitsResponse
 from src.schemas.roster_outlook import TeamByeOutlook
 from src.services.roster_outlook_service import get_bye_outlook
 from src.services.roster_service import compute_roster_deficits
 
 logger = logging.getLogger("RosterRoutes")
 roster_router = APIRouter()
-
-
-class RosterPositionDeficit(BaseModel):
-    rostered: int
-    starters_required: int
-    deficit: int
-    net_vorp: float
-
-
-class RosterDeficitsResponse(BaseModel):
-    season: int
-    week: int
-    roster_snapshot: str
-    teams: Dict[str, Dict[str, RosterPositionDeficit]]
 
 
 @roster_router.get("/deficits", response_model=RosterDeficitsResponse)
