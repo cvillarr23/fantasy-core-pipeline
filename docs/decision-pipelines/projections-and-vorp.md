@@ -102,7 +102,7 @@ vorp_score = vorp_score + |vorp_score| × (market_multiplier − 1)
 | Missing/degenerate signal | Contribute 0 for null, fewer than two observations or zero standard deviation |
 | Usage shares | Excluded because projections already include usage |
 | Scarcity eligibility | Only unrostered players with positive base VORP; everyone else uses 1.0 |
-| `w` | `ESPN_MARKET_WEIGHT`, default `0.0` in code. At 0 the market step is skipped and `vorp_score` is unchanged. A deployment sets it through its league configuration. `market_weight_sweep` backtests candidate weights over past seasons |
+| `w` | `ESPN_MARKET_WEIGHT`, default `0.0` in code. At 0 the market step is skipped and `vorp_score` is unchanged. A deployment sets it through its league configuration. `market_weight_sweep` backtests candidate weights over past seasons, and `market_weight_recheck` scores them on live weeks' ESPN start% |
 | `start_pctile` | The market score ranked within position (ties averaged), scaled to 0..1; 0.5 when a position has one known value |
 | Market score, live (`espn`) | ESPN `percent_started`: each player's latest `espn_player_ownership` week at or before the target week, same season |
 | Market score, backtest (`ecr`) | Negated FantasyPros weekly positional ECR (rank 1 scores highest) from the latest `fp_weekly_ecr` scrape week at or before the target week. Both sources share one percentile function |
