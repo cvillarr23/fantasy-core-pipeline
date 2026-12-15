@@ -14,7 +14,7 @@ from collections import defaultdict
 import polars as pl
 
 from src.database import get_db_connection
-from src.telemetry import configure_tracing
+from src.job import run_job
 from src.services import run_log_service
 from opentelemetry import trace
 
@@ -560,12 +560,14 @@ def run_vorp_pipeline(season: int, week: int, market_weight: float | None = None
     return written
 
 
-if __name__ == "__main__":
-    configure_tracing("vorp-matrix")
-
+def main():
     parser = argparse.ArgumentParser(description="Compute the dynamic VORP matrix for a season/week.")
     parser.add_argument("--season", type=int, required=True)
     parser.add_argument("--week", type=int, required=True)
     args = parser.parse_args()
     with run_log_service.run_scope("vorp_matrix", trigger={"season": args.season, "week": args.week}):
         run_vorp_pipeline(season=args.season, week=args.week)
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_job("vorp-matrix", main))

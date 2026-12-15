@@ -22,6 +22,7 @@ from psycopg2.extras import execute_values
 from src.database import get_db_connection
 from src.ingestion.sync_league import build_league
 from src.nfl_schedule import WeekResolutionError, resolve_upcoming_week
+from src.job import run_job
 from src.services import run_log_service
 
 logger = logging.getLogger("EspnOwnershipSync")
@@ -173,4 +174,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(run_log_service.run_main("sync_espn_ownership", main))
+    sys.exit(run_job("sync-espn-ownership", lambda: run_log_service.run_main("sync_espn_ownership", main)))

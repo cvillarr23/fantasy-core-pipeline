@@ -30,6 +30,7 @@ from src.database import get_db_connection
 from src.ingestion.sync_kicker_dst import _projected_points
 from src.ingestion.sync_league import build_league
 from src.ingestion.sync_skill_position_crosswalk import PLAYER_POOL_FETCH_SIZE
+from src.job import run_job
 from src.nfl_byes import bye_week_for, bye_weeks_or_empty
 from src.projection_consensus import recompute_consensus
 from src.services import run_log_service
@@ -161,10 +162,14 @@ def sync_espn_projections(season: int, week: int) -> dict:
     return {"players": len(player_rows), "projected": projected, "not_returned": len(not_returned), "updated": updated}
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description="Sync ESPN QB/RB/WR/TE weekly projections into weekly_stats.")
     parser.add_argument("--season", type=int, required=True)
     parser.add_argument("--week", type=int, required=True)
     args = parser.parse_args()
     with run_log_service.run_scope("sync_espn_projections", trigger={"season": args.season, "week": args.week}):
         sync_espn_projections(season=args.season, week=args.week)
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_job("sync-espn-projections", main))

@@ -331,7 +331,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
     # Imported here, not at the top: sync_actual_scores imports this module and must not
     # open the database pool on import.
+    from src.job import run_job
     from src.services import run_log_service
 
-    with run_log_service.run_scope("sync_league"):
-        sync_league(season=args.season)
+    def _run():
+        with run_log_service.run_scope("sync_league"):
+            sync_league(season=args.season)
+
+    raise SystemExit(run_job("sync-league", _run))

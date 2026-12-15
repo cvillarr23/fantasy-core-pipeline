@@ -24,6 +24,7 @@ import requests
 from psycopg2.extras import execute_values
 
 from src.database import get_db_connection
+from src.job import run_job
 from src.services import run_log_service
 
 logger = logging.getLogger("InjurySync")
@@ -151,4 +152,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(run_log_service.run_main("sync_injuries", main))
+    sys.exit(run_job("sync-injuries", lambda: run_log_service.run_main("sync_injuries", main)))

@@ -597,6 +597,9 @@ def main(argv=None):
 
 if __name__ == "__main__":
     # Imported here: run_log opens the database pool, which --dry-run must never do.
+    from src.job import run_job
     from src.services import run_log_service
 
-    raise SystemExit(run_log_service.run_main("sync_actual_scores", main))
+    raise SystemExit(
+        run_job("sync-actual-scores", lambda: run_log_service.run_main("sync_actual_scores", main))
+    )
