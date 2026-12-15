@@ -7,7 +7,7 @@ Redis is a compatibility mirror; PostgreSQL owns the cursor after initialization
 
 from psycopg2.extras import Json
 
-from src.database import get_db_connection
+from src.database import get_db_connection, get_redis_client
 
 
 def load_checkpoint(team_id, initial_watermark=None):
@@ -24,9 +24,7 @@ def load_checkpoint(team_id, initial_watermark=None):
 
     # Preserve the legacy cursor only when creating a team's first durable checkpoint.
     if initial_watermark is None:
-        from src.api.draft import _redis_client
-
-        value = _redis_client().get("rumor_action:last_processed_id")
+        value = get_redis_client().get("rumor_action:last_processed_id")
         initial_watermark = int(value) if value is not None else 0
     initial = {
         "watermark": initial_watermark,

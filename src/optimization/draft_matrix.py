@@ -574,8 +574,8 @@ def compute_on_the_clock_team(next_pick_number: int, team_count: int, slot_map: 
 def _espn_selecting_team_id(r_client, league_id: str) -> Optional[str]:
     """Reads fantasy-browser-worker's `draft:{league_id}:selecting` status snapshot - ESPN's
     own live SELECTING <teamId> <clockMs> WS turn-notification, forwarded verbatim as JSON.
-    Mirrors src/api/draft.py's helper of the same name (not imported from there: api imports
-    FROM this module, so the reverse import would be circular) - kept here too because
+    Mirrors src/services/draft_state_service.py's espn_selecting_team_id (not imported from
+    there: the draft services import FROM this module, so the reverse import would be circular) - kept here too because
     hold_and_publish needs to re-check who is actually on the clock immediately before
     publishing, not just for display.
 
@@ -601,7 +601,7 @@ def _espn_selecting_state(r_client, league_id: str) -> "tuple[Optional[str], Opt
     """Same read and same fail-open contract as _espn_selecting_team_id, but also surfaces
     ESPN's own real remaining-time (clock_ms) for whoever is on the clock - a separate
     function rather than changing that one's return shape, since it has its own callers and
-    its own "mirrors api/draft.py" contract to keep simple.
+    its own "mirrors draft_state_service" contract to keep simple.
 
     Confirmed live 2026-08-28 (league 1986717528): DRAFT_PICK_CLOCK_SECONDS_PRACTICE is a
     hardcoded per-mode guess (30s) that can be wildly wrong for a room running a much faster
@@ -631,7 +631,7 @@ def _espn_selecting_state(r_client, league_id: str) -> "tuple[Optional[str], Opt
 
 
 def _espn_autodraft_active_team_id(r_client, league_id: str) -> Optional[str]:
-    """Mirrors src/api/draft.py's helper of the same name (same reasoning as
+    """Mirrors draft_state_service.espn_autodraft_active_team_id (same reasoning as
     _espn_selecting_team_id for why it's a separate copy, not a shared import) - reads
     fantasy-browser-worker's `draft:{league_id}:autodraft` snapshot, ESPN's own live
     AUTODRAFT <teamId> <bool> WS toggle broadcast.
@@ -1897,7 +1897,7 @@ def run_draft_listener(league_id: str, team_id: str, season: int, week: int, del
         # XREADGROUP_BLOCK_MS's comment above), so this is the only way the Job ever reaches
         # a real terminal state (Active -> Succeeded) instead of running forever against an
         # ESPN socket that has nothing left to send. The "already active" guards in
-        # src/api/draft.py key off the run being queued or running, so a run that ended
+        # the draft services key off the run being queued or running, so a run that ended
         # `success` unblocks the next practice run with no separate reaping step needed here.
         if r_client.hget(_listener_board_key(league_id), "draft_state") == "complete":
             logger.info("listener_stopping_draft_complete league_id=%s team_id=%s", league_id, team_id)

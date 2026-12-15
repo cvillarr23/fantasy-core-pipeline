@@ -140,21 +140,21 @@ SERVICE_CALLS = [
 def runs():
     fake = FakeRuns()
     with patch.multiple(
-        "src.api.draft.draft_run_service", **{name: getattr(fake, name) for name in SERVICE_CALLS}
+        "src.services.draft_run_service", **{name: getattr(fake, name) for name in SERVICE_CALLS}
     ):
         yield fake
 
 
 @pytest.fixture
 def cleared():
-    """Calls to _clear_league_draft_state, as (league_id, include_pick_stream, raise_on_error)."""
+    """Calls to clear_league_draft_state, as (league_id, include_pick_stream, raise_on_error)."""
     calls = []
 
     def clear(league_id, include_pick_stream=False, raise_on_error=False):
         calls.append((league_id, include_pick_stream, raise_on_error))
         return 3
 
-    with patch("src.api.draft._clear_league_draft_state", side_effect=clear) as mock:
+    with patch("src.services.draft_state_service.clear_league_draft_state", side_effect=clear) as mock:
         mock.calls = calls
         yield calls
 
@@ -165,7 +165,7 @@ def lock_redis():
     r_client = MagicMock()
     r_client.set.return_value = True
     r_client.eval.return_value = 1
-    with patch("src.api.draft._redis_client", return_value=r_client):
+    with patch("src.services.draft_state_service._redis_client", return_value=r_client):
         yield r_client
 
 
@@ -178,7 +178,7 @@ def _config(row):
     def fake_cursor():
         yield cursor
 
-    with patch("src.api.draft.get_db_cursor", fake_cursor):
+    with patch("src.services.draft_control_service.get_db_cursor", fake_cursor):
         yield cursor
 
 
@@ -303,7 +303,7 @@ def test_practice_start_aborts_when_the_stale_listener_will_not_stop(client, run
 
 @pytest.mark.parametrize("unreadable", ["latest_listener", "active_listeners"])
 def test_start_refuses_when_listener_runs_cannot_be_read(client, runs, cleared, unreadable):
-    with patch(f"src.api.draft.draft_run_service.{unreadable}", side_effect=RuntimeError("db down")):
+    with patch(f"src.services.draft_run_service.{unreadable}", side_effect=RuntimeError("db down")):
         response, _ = _start(client)
 
     assert response.status_code == 500
@@ -312,7 +312,7 @@ def test_start_refuses_when_listener_runs_cannot_be_read(client, runs, cleared, 
 
 def test_start_is_503_when_the_launcher_cannot_take_the_run(client, runs, cleared):
     with patch(
-        "src.api.draft.draft_run_service.start_listener",
+        "src.services.draft_run_service.start_listener",
         side_effect=service.DraftLauncherUnavailableError("draft-listener: unknown job"),
     ):
         response, _ = _start(client)
@@ -322,7 +322,7 @@ def test_start_is_503_when_the_launcher_cannot_take_the_run(client, runs, cleare
 
 
 def test_start_with_publisher_requests_the_live_connector(client, runs, cleared):
-    with patch("src.api.draft.ESPN_LEAGUE_ID", "L1"):
+    with patch("src.services.draft_control_service.ESPN_LEAGUE_ID", "L1"):
         response, _ = _start(client, with_publisher=True)
 
     assert response.status_code == 202
@@ -340,7 +340,7 @@ def test_start_with_publisher_is_live_only(client, runs, cleared):
 
 
 def test_start_with_publisher_only_serves_espn_league_id(client, runs, cleared):
-    with patch("src.api.draft.ESPN_LEAGUE_ID", "REAL"):
+    with patch("src.services.draft_control_service.ESPN_LEAGUE_ID", "REAL"):
         response, _ = _start(client, with_publisher=True)
     assert response.status_code == 400
     assert "REAL" in response.json()["detail"]
@@ -350,7 +350,7 @@ def test_start_with_publisher_only_serves_espn_league_id(client, runs, cleared):
 def test_start_with_publisher_skips_a_connector_already_active(client, runs, cleared):
     runs.add(service.LIVE_CONNECTOR_JOB, league_id="L1")
 
-    with patch("src.api.draft.ESPN_LEAGUE_ID", "L1"):
+    with patch("src.services.draft_control_service.ESPN_LEAGUE_ID", "L1"):
         response, _ = _start(client, with_publisher=True)
 
     assert response.status_code == 202
@@ -359,8 +359,8 @@ def test_start_with_publisher_skips_a_connector_already_active(client, runs, cle
 
 
 def test_start_with_publisher_surfaces_a_failed_connector_request(client, runs, cleared):
-    with patch("src.api.draft.ESPN_LEAGUE_ID", "L1"), \
-         patch("src.api.draft.draft_run_service.start_live_connector", side_effect=RuntimeError("broker down")):
+    with patch("src.services.draft_control_service.ESPN_LEAGUE_ID", "L1"), \
+         patch("src.services.draft_run_service.start_live_connector", side_effect=RuntimeError("broker down")):
         response, _ = _start(client, with_publisher=True)
 
     assert response.status_code == 500
@@ -445,7 +445,7 @@ def test_stop_is_500_when_runs_cannot_be_read(client, runs, cleared):
 
 
 def test_stop_is_500_when_redis_cannot_be_cleared(client, runs):
-    with patch("src.api.draft._clear_league_draft_state", side_effect=RuntimeError("redis down")):
+    with patch("src.services.draft_state_service.clear_league_draft_state", side_effect=RuntimeError("redis down")):
         response = client.post("/v1/draft/stop", params={"league_id": "L1"})
     assert response.status_code == 500
     assert "redis down" in response.json()["detail"]
@@ -458,7 +458,7 @@ def test_practice_start_without_a_draft_config_row_clears_and_starts(client, run
     """The connector takes its season from the room, so a fresh practice league has no
     draft_config row; the real cleanup must scan for the pick keys rather than look it up."""
     lock_redis.scan_iter.return_value = iter(["draft:555:2025:picks", "draft_picks:555:2025"])
-    with patch("src.api.draft.get_db_cursor", side_effect=AssertionError("must not read draft_config")):
+    with patch("src.services.draft_control_service.get_db_cursor", side_effect=AssertionError("must not read draft_config")):
         response = client.post("/v1/draft/practice/sync-job", json={"room_url": ROOM_URL})
 
     assert response.status_code == 202
@@ -506,7 +506,7 @@ def test_practice_start_refuses_while_a_connector_is_active(client, runs, cleare
 
 
 def test_practice_start_fails_closed_when_the_room_league_cannot_be_cleared(client, runs, lock_redis):
-    with patch("src.api.draft._clear_league_draft_state", side_effect=RuntimeError("redis down")):
+    with patch("src.services.draft_state_service.clear_league_draft_state", side_effect=RuntimeError("redis down")):
         response = client.post("/v1/draft/practice/sync-job", json={"room_url": ROOM_URL})
 
     assert response.status_code == 500
@@ -516,7 +516,7 @@ def test_practice_start_fails_closed_when_the_room_league_cannot_be_cleared(clie
 
 def test_practice_start_is_503_when_the_launcher_cannot_take_the_run(client, runs, cleared, lock_redis):
     with patch(
-        "src.api.draft.draft_run_service.start_practice_connector",
+        "src.services.draft_run_service.start_practice_connector",
         side_effect=service.DraftLauncherUnavailableError("no catalog"),
     ):
         response = client.post("/v1/draft/practice/sync-job", json={"room_url": ROOM_URL})
@@ -565,7 +565,7 @@ def test_practice_force_start_refuses_when_the_old_run_state_cannot_be_cleared(c
             raise RuntimeError("redis down")
         return 0
 
-    with patch("src.api.draft._clear_league_draft_state", side_effect=clear):
+    with patch("src.services.draft_state_service.clear_league_draft_state", side_effect=clear):
         response = client.post("/v1/draft/practice/sync-job", params={"force": True}, json={"room_url": ROOM_URL})
 
     assert response.status_code == 500
@@ -592,7 +592,7 @@ def test_practice_start_proceeds_when_the_lock_is_unavailable(client, runs, clea
 
 
 def test_practice_start_releases_the_lock_on_failure(client, runs, cleared, lock_redis):
-    with patch("src.api.draft.draft_run_service.start_practice_connector", side_effect=RuntimeError("boom")):
+    with patch("src.services.draft_run_service.start_practice_connector", side_effect=RuntimeError("boom")):
         response = client.post("/v1/draft/practice/sync-job", json={"room_url": ROOM_URL})
 
     assert response.status_code == 500
@@ -601,7 +601,7 @@ def test_practice_start_releases_the_lock_on_failure(client, runs, cleared, lock
 
 
 def test_practice_start_lock_ttl_covers_two_full_termination_waits():
-    from src.api.draft import K8S_REQUEST_TIMEOUT_SECONDS, PRACTICE_START_LOCK_TTL_SECONDS
+    from src.services.draft_practice_service import K8S_REQUEST_TIMEOUT_SECONDS, PRACTICE_START_LOCK_TTL_SECONDS
 
     one_wait = service.TERMINATION_MAX_POLLS * (
         K8S_REQUEST_TIMEOUT_SECONDS + service.TERMINATION_POLL_INTERVAL_SECONDS
@@ -615,7 +615,7 @@ def test_practice_status_reports_the_newest_connector_and_its_room(client, runs)
     r_client = MagicMock()
     r_client.exists.return_value = 1
 
-    with patch("src.api.draft._redis_client", return_value=r_client):
+    with patch("src.services.draft_state_service._redis_client", return_value=r_client):
         response = client.get("/v1/draft/practice/sync-job/status")
 
     assert response.json() == {
@@ -632,7 +632,7 @@ def test_practice_status_reports_the_newest_connector_and_its_room(client, runs)
 
 def test_practice_status_room_not_connected_and_fragment_identifier(client, runs):
     runs.add(service.PRACTICE_CONNECTOR_JOB, room_url="https://fantasy.espn.com/football/draft#room-xyz")
-    with patch("src.api.draft._redis_client") as r_client:
+    with patch("src.services.draft_state_service._redis_client") as r_client:
         body = client.get("/v1/draft/practice/sync-job/status").json()
     assert (body["room_connected"], body["room_identifier"], body["active_league_id"]) == (False, "room-xyz", None)
     r_client.assert_not_called()  # no league to check
@@ -640,7 +640,7 @@ def test_practice_status_room_not_connected_and_fragment_identifier(client, runs
 
 def test_practice_status_of_an_ended_run_skips_redis(client, runs):
     runs.add(service.PRACTICE_CONNECTOR_JOB, status="cancelled", room_url=ROOM_URL, league_id="555")
-    with patch("src.api.draft._redis_client") as r_client:
+    with patch("src.services.draft_state_service._redis_client") as r_client:
         body = client.get("/v1/draft/practice/sync-job/status").json()
     assert (body["job_state"], body["pod_active"], body["room_connected"]) == ("Unknown", False, False)
     r_client.assert_not_called()
@@ -765,7 +765,7 @@ def test_logs_are_404_without_a_run_or_a_pod(client, runs):
 
 def test_logs_are_500_when_pods_cannot_be_listed(client, runs):
     runs.add(LIVE, **_listener_params())
-    with patch("src.api.draft.draft_run_service.run_pods", side_effect=RuntimeError("apiserver down")):
+    with patch("src.services.draft_run_service.run_pods", side_effect=RuntimeError("apiserver down")):
         response = client.get("/v1/draft/logs", params={"league_id": "L1", "job": "listener"})
     assert response.status_code == 500
 
@@ -773,6 +773,6 @@ def test_logs_are_500_when_pods_cannot_be_listed(client, runs):
 def test_logs_tail_is_clamped_to_the_max(client, runs):
     run = runs.add(LIVE, **_listener_params())
     runs.pods[run.run_id] = [_pod("p", 1)]
-    with patch("src.api.draft.draft_run_service.read_pod_log", return_value="x") as read:
+    with patch("src.services.draft_run_service.read_pod_log", return_value="x") as read:
         client.get("/v1/draft/logs", params={"league_id": "L1", "job": "listener", "tail": 99999})
     assert read.call_args.args == ("p", 1000)

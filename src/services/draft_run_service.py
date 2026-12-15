@@ -1,7 +1,8 @@
 """Draft-day runs through the job launcher.
 
-The draft endpoints (`src/api/draft.py`) used to build and delete k8s Jobs themselves. They now
-request catalog runs and cancel them, and the launcher creates, watches and stops the pods:
+The draft endpoints (`src/api/draft.py`, through `draft_control_service` and
+`draft_practice_service`) used to build and delete k8s Jobs themselves. They now request catalog
+runs and cancel them, and the launcher creates, watches and stops the pods:
 
 - `draft-listener` / `practice-draft-listener`: draft_matrix.py's pick-stream listener.
 - `draft-connector`: the browser worker's draft_sync.js for the live league.

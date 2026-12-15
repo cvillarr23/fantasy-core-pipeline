@@ -18,9 +18,8 @@ import os
 import sys
 import time
 
-from src.api.draft import _redis_client
 from src.backtesting import waiver_strategy
-from src.database import get_db_connection
+from src.database import get_db_connection, get_redis_client as _redis_client
 from src.execution_log import record_execution
 from src.ingestion import sync_league
 from src.services import run_log_service

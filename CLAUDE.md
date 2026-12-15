@@ -162,9 +162,12 @@
   (`activity_service.create_action`, which also owns idempotency), link the calling run,
   record `bot_decisions` (`bot_decision_service.record_bot_decision`, also used by the trade
   offer and inbox approvals), then one `activity_runner.publish_one` attempt.
-- Known follow-up, not yet migrated to this pattern: `src/api/draft.py` (Redis draft state
-  and SQL inline; its runs go through `draft_run_service`) — it mixes in non-SQL
-  orchestration concerns, so migrating it needs its own design pass. Tracked separately.
+- `src/api/draft.py` is split by concern: `draft_control_service` (config, /start, /stop,
+  pause/resume, auto-publish, /logs, and the domain errors the router maps to status codes),
+  `draft_practice_service` (the practice room and its start lock), `draft_status_service`
+  (/status, /stream, practice status) and `draft_state_service` (every Redis draft key).
+  They call each other and `draft_run_service` through the module
+  (`draft_state_service._redis_client()`), so a test patches one place.
 - `src/api/routes.py`'s three `/v1/trigger/*` routes (`lineup`, `waiver`, `draft-pick`)
   require an `X-API-Key` header (`require_trigger_api_key` dependency), checked against
   `TRIGGER_API_KEY` — injected from the secret store in deployed environments, no default.
@@ -598,11 +601,11 @@
   escapes `$` as `$$`). A service job's `health: {key, grace}` names a Redis key formatted from
   its params; the watcher retires a `running` run past `grace` whose key is gone as
   `timeout`/`unhealthy` (a Redis error leaves it alone). That replaced the stale-draft sweeper.
-- Draft endpoints (`src/api/draft.py`) start and cancel runs through
-  `src/services/draft_run_service.py` and find them by their `league_id` param
-  (`Runs.active_runs`/`latest_run`). The API's k8s access is read-only: a cancelled run's Job
-  (`fantasy.run-id` label) must be gone before `/stop` clears Redis, `/status` reads the Job
-  phase, `/logs` reads the pod. The connectors pass `league_id` as `DRAFT_LEAGUE_ID`, which
+- Draft endpoints (`src/api/draft.py`, via `draft_control_service`/`draft_practice_service`)
+  start and cancel runs through `src/services/draft_run_service.py` and find them by their
+  `league_id` param (`Runs.active_runs`/`latest_run`). The API's k8s access is read-only: a
+  cancelled run's Job (`fantasy.run-id` label) must be gone before `/stop` clears Redis,
+  `/status` reads the Job phase, `/logs` reads the pod. The connectors pass `league_id` as `DRAFT_LEAGUE_ID`, which
   draft_sync.js ignores; the live one serves only `ESPN_LEAGUE_ID` (the espn bundle).
 - `src/launcher/watcher.py` turns k8s Job outcomes into run_log transitions every 60s, and
   reconciles at once when `has_unreconciled_cancels` (checked every 5s) finds a cancelled run
