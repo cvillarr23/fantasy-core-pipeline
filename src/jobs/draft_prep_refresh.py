@@ -26,7 +26,7 @@ import time
 from src.database import get_db_cursor
 from src.nfl_schedule import resolve_upcoming_week
 from src.services import run_log_service
-from src.telemetry import configure_tracing
+from src.job import run_job
 
 logger = logging.getLogger("DraftPrepRefresher")
 WEEK_BUDGET_SECONDS = 600
@@ -198,7 +198,9 @@ def _refresh_week(season: int, week: int) -> bool:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
-    configure_tracing("draft-prep-refresher")
     # The outermost run scope adopts the launcher's RUN_ID, so each stage subprocess records
     # a child run instead of adopting (and ending) this one.
-    sys.exit(run_log_service.run_main("draft_prep_refresher", lambda: main(sys.argv[1:])))
+    sys.exit(run_job(
+        "draft-prep-refresher",
+        lambda: run_log_service.run_main("draft_prep_refresher", lambda: main(sys.argv[1:])),
+    ))

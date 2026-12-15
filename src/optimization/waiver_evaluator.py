@@ -47,7 +47,7 @@ from src.ir_eligibility import load_ineligible_ir_occupants, load_open_ir_slots
 from src.nfl_schedule import WeekResolutionError, resolve_upcoming_week
 from src.nfl_byes import bye_weeks_or_empty
 from src.optimization import lineup_solver
-from src.telemetry import configure_tracing
+from src.job import run_job
 from src.trigger_client import CORE_API_BASE_URL, post_trigger, post_trigger_idempotent, response_status
 from src.services import run_log_service
 
@@ -399,5 +399,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    configure_tracing("waiver-evaluator")
-    sys.exit(run_log_service.run_main("waiver_evaluator", main))
+    sys.exit(run_job("waiver-evaluator", lambda: run_log_service.run_main("waiver_evaluator", main)))

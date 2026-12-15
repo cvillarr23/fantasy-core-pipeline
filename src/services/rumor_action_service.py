@@ -22,6 +22,7 @@ from src.backtesting import waiver_strategy
 from src.database import get_db_connection, get_redis_client as _redis_client
 from src.execution_log import record_execution
 from src.ingestion import sync_league
+from src.job import run_job
 from src.services import run_log_service
 from src.services.rumor_action_checkpoint import (
     load_checkpoint as _load_checkpoint,
@@ -853,4 +854,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(run_log_service.run_main("rumor_action_trigger", main))
+    sys.exit(run_job("rumor-action-service", lambda: run_log_service.run_main("rumor_action_trigger", main)))

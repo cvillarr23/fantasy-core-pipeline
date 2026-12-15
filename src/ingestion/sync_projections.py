@@ -11,6 +11,7 @@ import polars as pl
 import requests
 
 from src.database import get_db_connection
+from src.job import run_job
 from src.projection_consensus import recompute_consensus
 from src.services import run_log_service
 
@@ -176,10 +177,14 @@ def sync_projections(season: int, week: int) -> int:
     return written
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description="Sync Sleeper weekly projections into weekly_stats.")
     parser.add_argument("--season", type=int, required=True)
     parser.add_argument("--week", type=int, required=True)
     args = parser.parse_args()
     with run_log_service.run_scope("sync_projections", trigger={"season": args.season, "week": args.week}):
         sync_projections(season=args.season, week=args.week)
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_job("sync-projections", main))

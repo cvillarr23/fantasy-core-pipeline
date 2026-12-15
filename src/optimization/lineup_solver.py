@@ -32,7 +32,7 @@ from src.espn_identity import resolve_espn_identity
 from src.ingestion import sync_league
 from src.ingestion.metrics_extractor import normalize_team
 from src.nfl_schedule import WeekResolutionError, kickoff_utc, resolve_upcoming_week
-from src.telemetry import configure_tracing
+from src.job import run_job
 from src.trigger_client import post_trigger_idempotent
 from src.services import run_log_service
 
@@ -896,5 +896,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    configure_tracing("lineup-solver")
-    sys.exit(run_log_service.run_main("lineup_optimizer", main))
+    sys.exit(run_job("lineup-solver", lambda: run_log_service.run_main("lineup_optimizer", main)))

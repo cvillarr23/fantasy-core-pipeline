@@ -30,6 +30,7 @@ from espn_api.football.constant import POSITION_MAP
 
 from src.database import get_db_connection
 from src.ingestion.sync_league import build_league
+from src.job import run_job
 from src.nfl_byes import bye_week_for, bye_weeks_or_empty
 from src.projection_consensus import recompute_consensus
 from src.services import run_log_service
@@ -235,10 +236,14 @@ def sync_kicker_dst(season: int, week: int) -> dict:
     }
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description="Backfill ESPN espn_id + projections for K/D-ST.")
     parser.add_argument("--season", type=int, required=True)
     parser.add_argument("--week", type=int, required=True)
     args = parser.parse_args()
     with run_log_service.run_scope("sync_kicker_dst", trigger={"season": args.season, "week": args.week}):
         sync_kicker_dst(season=args.season, week=args.week)
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_job("sync-kicker-dst", main))

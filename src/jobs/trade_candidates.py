@@ -25,7 +25,7 @@ from src.services.trade_candidate_service import (
     store_run,
 )
 from src.services.trade_context_service import TradeContextUnavailable
-from src.telemetry import configure_tracing
+from src.job import run_job
 
 logger = logging.getLogger("TradeCandidatesJob")
 
@@ -121,5 +121,4 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
-    configure_tracing("trade-candidates")
-    sys.exit(run_log_service.run_main("trade_candidates", main))
+    sys.exit(run_job("trade-candidates", lambda: run_log_service.run_main("trade_candidates", main)))

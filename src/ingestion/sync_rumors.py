@@ -46,6 +46,7 @@ from rapidfuzz import fuzz, process
 import nflreadpy as nfl
 
 from src.database import get_db_connection, get_db_cursor, get_redis_client
+from src.job import run_job
 from src.nfl_schedule import WeekResolutionError, resolve_upcoming_week
 from src.services import run_log_service
 
@@ -695,5 +696,8 @@ def sync_rumors(force: bool = False) -> None:
 
 
 if __name__ == "__main__":
-    with run_log_service.run_scope("sync_rumors"):
-        sync_rumors(force="--force" in sys.argv)
+    def _run():
+        with run_log_service.run_scope("sync_rumors"):
+            sync_rumors(force="--force" in sys.argv)
+
+    sys.exit(run_job("sync-rumors", _run))
