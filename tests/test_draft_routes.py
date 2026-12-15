@@ -21,7 +21,7 @@ def test_set_draft_config_upserts(client):
     mock_cursor = MagicMock()
     payload = {"league_id": "L1", "team_id": "7", "season": 2026}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)):
+    with patch("src.services.draft_control_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)):
         response = client.post("/v1/draft/config", json=payload)
 
     assert response.status_code == 200
@@ -37,7 +37,7 @@ def test_set_draft_config_persists_auto_publish_enabled_default_true(client):
     mock_cursor = MagicMock()
     payload = {"league_id": "L1", "team_id": "7", "season": 2026}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)):
+    with patch("src.services.draft_control_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)):
         response = client.post("/v1/draft/config", json=payload)
 
     assert response.status_code == 200
@@ -55,7 +55,7 @@ def test_set_draft_config_resets_team_count_only_when_the_season_changes(client)
     leave it alone, otherwise an in-flight draft loses its count on any config touch."""
     mock_cursor = MagicMock()
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)):
+    with patch("src.services.draft_control_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)):
         response = client.post("/v1/draft/config", json={"league_id": "L1", "team_id": "7", "season": 2027})
 
     assert response.status_code == 200
@@ -76,8 +76,8 @@ def test_set_draft_config_practice_mode_rejects_real_league_id(client):
     mock_cursor = MagicMock()
     payload = {"league_id": "L1", "team_id": "7", "season": 2026, "mode": "practice"}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft.ESPN_LEAGUE_ID", "L1"):
+    with patch("src.services.draft_control_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_control_service.ESPN_LEAGUE_ID", "L1"):
         response = client.post("/v1/draft/config", json=payload)
 
     assert response.status_code == 400
@@ -89,8 +89,8 @@ def test_set_draft_config_practice_mode_allows_distinct_league_id(client):
     mock_cursor = MagicMock()
     payload = {"league_id": "MOCK123", "team_id": "8", "season": 2026, "mode": "practice"}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft.ESPN_LEAGUE_ID", "L1"):
+    with patch("src.services.draft_control_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_control_service.ESPN_LEAGUE_ID", "L1"):
         response = client.post("/v1/draft/config", json=payload)
 
     assert response.status_code == 200
@@ -105,8 +105,8 @@ def test_set_draft_config_practice_mode_skips_check_when_espn_league_id_unset(cl
     mock_cursor = MagicMock()
     payload = {"league_id": "MOCK123", "team_id": "8", "season": 2026, "mode": "practice"}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft.ESPN_LEAGUE_ID", None):
+    with patch("src.services.draft_control_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_control_service.ESPN_LEAGUE_ID", None):
         response = client.post("/v1/draft/config", json=payload)
 
     assert response.status_code == 200
@@ -117,7 +117,7 @@ def test_get_draft_config_returns_latest_live_row(client):
     mock_cursor = MagicMock()
     mock_cursor.fetchone.return_value = ("L1", "7", 2026, "live")
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)):
+    with patch("src.services.draft_control_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)):
         response = client.get("/v1/draft/config")
 
     assert response.status_code == 200
@@ -131,7 +131,7 @@ def test_get_draft_config_404_when_none_stored(client):
     mock_cursor = MagicMock()
     mock_cursor.fetchone.return_value = None
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)):
+    with patch("src.services.draft_control_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)):
         response = client.get("/v1/draft/config")
 
     assert response.status_code == 404
@@ -143,7 +143,7 @@ def test_set_draft_config_db_failure(client):
         raise Exception("connection refused")
         yield  # pragma: no cover
 
-    with patch("src.api.draft.get_db_cursor", _broken_cursor):
+    with patch("src.services.draft_control_service.get_db_cursor", _broken_cursor):
         response = client.post("/v1/draft/config", json={"league_id": "L1", "team_id": "7", "season": 2026})
 
     assert response.status_code == 500
@@ -154,7 +154,7 @@ def test_set_draft_config_db_failure(client):
 # runs are in tests/test_draft_run_routes.py)
 # ---------------------------------------------------------------------------
 def test_listener_status_reports_failed_when_k8s_job_failed_even_if_redis_says_active():
-    from src.api.draft import _listener_status
+    from src.services.draft_status_service import _listener_status
 
     listener_state, listener_last_event_at, listener_error = _listener_status(
         "Failed",
@@ -169,7 +169,7 @@ def test_listener_status_reports_failed_when_k8s_job_failed_even_if_redis_says_a
 def test_listener_status_drops_dead_runs_state_when_no_listener_job_exists():
     """The board has no TTL, so a finished run's final Failed state and error text sit in Redis
     indefinitely. With no Job left to overwrite them, they must not be reported as current."""
-    from src.api.draft import _listener_status
+    from src.services.draft_status_service import _listener_status
 
     listener_state, listener_last_event_at, listener_error = _listener_status(
         "Unknown",
@@ -186,7 +186,7 @@ def test_listener_status_drops_dead_runs_state_when_no_listener_job_exists():
 def test_listener_status_preserves_error_when_job_lookup_failed_rather_than_job_missing():
     """Absence and unreadability are different. Suppressing the error when we simply could not
     read the apiserver would hide a live run's failure exactly when something is wrong."""
-    from src.api.draft import _listener_status
+    from src.services.draft_status_service import _listener_status
 
     listener_state, _, listener_error = _listener_status(
         "Unknown",
@@ -199,14 +199,14 @@ def test_listener_status_preserves_error_when_job_lookup_failed_rather_than_job_
 
 
 def test_clear_league_draft_state_deletes_board_and_pause_flags():
-    from src.api.draft import _clear_league_draft_state
+    from src.services.draft_state_service import clear_league_draft_state
 
     mock_redis = MagicMock()
     mock_redis.scan_iter.return_value = iter(["draft:L1:pause:t1"])
     mock_redis.delete.return_value = 2
 
-    with patch("src.api.draft._redis_client", return_value=mock_redis):
-        assert _clear_league_draft_state("L1") == 2
+    with patch("src.services.draft_state_service._redis_client", return_value=mock_redis):
+        assert clear_league_draft_state("L1") == 2
 
     assert mock_redis.delete.call_args.args == (
         "draft:L1:board", "draft:L1:suggested", "draft:L1:selecting", "draft:L1:autodraft", "draft:L1:pause:t1"
@@ -234,7 +234,7 @@ def test_clear_league_draft_state_drops_the_pick_ledger_and_stream_only_when_ask
     """The connector seeds its ledger from draft:{league}:{season}:picks and the listener replays
     the Stream from id 0, so a re-used league id would resurrect the old run's picks. Every
     season's ledger and Stream goes, and nothing belonging to other leagues or other key kinds."""
-    from src.api.draft import _clear_league_draft_state
+    from src.services.draft_state_service import clear_league_draft_state
 
     kept = {
         "draft:L10:2026:picks", "draft_picks:L10:2026", "draft:L10:health",  # another league
@@ -246,26 +246,26 @@ def test_clear_league_draft_state_drops_the_pick_ledger_and_stream_only_when_ask
     }
 
     fake = _ScanRedis(kept | mine | {"draft:L1:last_attempted_target"})
-    with patch("src.api.draft._redis_client", return_value=fake):
-        _clear_league_draft_state("L1", include_pick_stream=True)
+    with patch("src.services.draft_state_service._redis_client", return_value=fake):
+        clear_league_draft_state("L1", include_pick_stream=True)
     assert fake.keys == kept | {"draft:L1:last_attempted_target"}
 
     # Without include_pick_stream the ledgers, Stream and health survive; board and pause go.
     fake = _ScanRedis(mine)
-    with patch("src.api.draft._redis_client", return_value=fake):
-        _clear_league_draft_state("L1")
+    with patch("src.services.draft_state_service._redis_client", return_value=fake):
+        clear_league_draft_state("L1")
     assert fake.keys == {
         "draft:L1:2025:picks", "draft:L1:2026:picks", "draft_picks:L1:2025", "draft_picks:L1:2026", "draft:L1:health",
     }
 
 
 def test_clear_league_draft_state_pick_globs_cannot_reach_pause_or_health_keys():
-    from src.api.draft import _clear_league_draft_state
+    from src.services.draft_state_service import clear_league_draft_state
 
     mock_redis = MagicMock()
     mock_redis.scan_iter.return_value = iter([])
-    with patch("src.api.draft._redis_client", return_value=mock_redis):
-        _clear_league_draft_state("L1", include_pick_stream=True)
+    with patch("src.services.draft_state_service._redis_client", return_value=mock_redis):
+        clear_league_draft_state("L1", include_pick_stream=True)
 
     patterns = [c.kwargs["match"] for c in mock_redis.scan_iter.call_args_list]
     assert "draft:L1:*:picks" in patterns and "draft_picks:L1:*" in patterns
@@ -274,22 +274,22 @@ def test_clear_league_draft_state_pick_globs_cannot_reach_pause_or_health_keys()
 
 
 def test_clear_league_draft_state_raises_on_redis_error_when_asked():
-    from src.api.draft import _clear_league_draft_state
+    from src.services.draft_state_service import clear_league_draft_state
 
     mock_redis = MagicMock()
     mock_redis.scan_iter.side_effect = RuntimeError("redis down")
-    with patch("src.api.draft._redis_client", return_value=mock_redis):
+    with patch("src.services.draft_state_service._redis_client", return_value=mock_redis):
         with pytest.raises(RuntimeError):
-            _clear_league_draft_state("L1", include_pick_stream=True, raise_on_error=True)
-        assert _clear_league_draft_state("L1", include_pick_stream=True) == 0
+            clear_league_draft_state("L1", include_pick_stream=True, raise_on_error=True)
+        assert clear_league_draft_state("L1", include_pick_stream=True) == 0
 
 
 def test_clear_league_draft_state_fails_soft_when_redis_is_unreachable():
     """Cleanup and startup callers must not abort because leftover state could not be cleared."""
-    from src.api.draft import _clear_league_draft_state
+    from src.services.draft_state_service import clear_league_draft_state
 
-    with patch("src.api.draft._redis_client", side_effect=RuntimeError("no redis")):
-        assert _clear_league_draft_state("L1") == 0
+    with patch("src.services.draft_state_service._redis_client", side_effect=RuntimeError("no redis")):
+        assert clear_league_draft_state("L1") == 0
 
 
 # ---------------------------------------------------------------------------
@@ -300,8 +300,8 @@ def _listener(phase="Active", ok=True, status="running", end_reason=None):
     run = None
     if phase is not None:
         run = JobRun("run-1", "practice-draft-listener", status, {"league_id": "L1"}, datetime(2026, 8, 21), end_reason)
-    with patch("src.api.draft._listener_run", return_value=(run, ok)), \
-         patch("src.api.draft.draft_run_service.run_job_state", return_value=phase or "Unknown"):
+    with patch("src.services.draft_status_service.listener_run", return_value=(run, ok)), \
+         patch("src.services.draft_run_service.run_job_state", return_value=phase or "Unknown"):
         yield run
 
 
@@ -356,10 +356,10 @@ def test_get_draft_status_aggregates_expected_shape(client):
         "pick_clock_expires_at": "1724257240",
     }
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"), \
-         patch("src.api.draft.time.time", return_value=1005):
+         patch("src.services.draft_status_service.time.time", return_value=1005):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
     assert response.status_code == 200
@@ -406,8 +406,8 @@ def test_draft_status_surfaces_auto_publish_enabled_and_disabled_by(client):
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
@@ -477,8 +477,8 @@ def test_get_draft_status_team_rosters_are_unbounded_grouped_and_keep_null_playe
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
@@ -536,8 +536,8 @@ def test_get_draft_status_team_ids_includes_zero_pick_teams_in_slot_order(client
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
@@ -562,8 +562,8 @@ def test_get_draft_status_team_ids_empty_when_draft_slots_unsynced(client):
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
@@ -607,8 +607,8 @@ def test_get_draft_status_picks_carry_current_weekly_stats_value_fields(client):
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
@@ -664,8 +664,8 @@ def test_get_draft_status_picks_carry_was_autodrafted_flag(client):
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
@@ -724,8 +724,8 @@ def test_get_draft_status_team_aggregates_totals_and_position_counts(client):
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
@@ -780,8 +780,8 @@ def test_get_draft_status_value_alert_fires_only_past_the_round_threshold(client
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
@@ -827,8 +827,8 @@ def test_get_draft_status_team_aggregates_skip_value_alert_when_team_count_unkno
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
@@ -868,10 +868,10 @@ def test_get_draft_status_reports_failed_clicker_action(client):
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"), \
-         patch("src.api.draft.time.time", return_value=1005):
+         patch("src.services.draft_status_service.time.time", return_value=1005):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
     assert response.status_code == 200
@@ -889,8 +889,8 @@ def test_get_draft_status_drops_a_dead_runs_recommendation_when_no_listener_exis
         "recommended_player_id": "p2", "recommended_name": "Best Back", "listener_error": "boom",
     }
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener(None):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
@@ -906,8 +906,8 @@ def test_get_draft_status_keeps_the_recommendation_when_the_job_lookup_failed(cl
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {"recommended_player_id": "p2", "listener_error": "boom"}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener(None, ok=False):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
@@ -923,8 +923,8 @@ def test_get_draft_status_defaults_mode_to_live_when_config_row_missing(client):
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
@@ -947,10 +947,10 @@ def test_get_draft_status_decodes_top_candidates_json(client):
         "top_candidates": json.dumps(candidates),
     }
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"), \
-         patch("src.api.draft.time.time", return_value=1005):
+         patch("src.services.draft_status_service.time.time", return_value=1005):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
     assert response.status_code == 200
@@ -965,10 +965,10 @@ def test_get_draft_status_handles_malformed_top_candidates_json(client):
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {"recommended_player_id": "p2", "top_candidates": "not-json", "last_processed_pick_at": "1000"}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"), \
-         patch("src.api.draft.time.time", return_value=1005):
+         patch("src.services.draft_status_service.time.time", return_value=1005):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
     assert response.status_code == 200
@@ -1006,10 +1006,10 @@ def test_get_draft_status_includes_espn_suggestion_with_vorp_match(client):
         "position_id": 2, "pro_team_id": 12, "timestamp": "2026-08-25T00:00:00Z",
     }) if key == "draft:L1:suggested" else None
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"), \
-         patch("src.api.draft.time.time", return_value=1005):
+         patch("src.services.draft_status_service.time.time", return_value=1005):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
     assert response.status_code == 200
@@ -1042,10 +1042,10 @@ def test_get_draft_status_espn_suggestion_falls_back_when_unmatched(client):
         "position_id": 16, "pro_team_id": 28, "timestamp": "2026-08-25T00:00:00Z",
     }) if key == "draft:L1:suggested" else None
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"), \
-         patch("src.api.draft.time.time", return_value=1005):
+         patch("src.services.draft_status_service.time.time", return_value=1005):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
     assert response.status_code == 200
@@ -1066,10 +1066,10 @@ def test_get_draft_status_omits_espn_suggestion_when_absent(client):
     mock_redis.hgetall.return_value = {"recommended_player_id": "p2", "top_candidates": "[]", "last_processed_pick_at": "1000"}
     mock_redis.get.return_value = None
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"), \
-         patch("src.api.draft.time.time", return_value=1005):
+         patch("src.services.draft_status_service.time.time", return_value=1005):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
     assert response.status_code == 200
@@ -1085,10 +1085,10 @@ def test_get_draft_status_drops_malformed_espn_suggestion_json(client):
     mock_redis.hgetall.return_value = {"recommended_player_id": "p2", "top_candidates": "[]", "last_processed_pick_at": "1000"}
     mock_redis.get.return_value = "not-json"
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"), \
-         patch("src.api.draft.time.time", return_value=1005):
+         patch("src.services.draft_status_service.time.time", return_value=1005):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
     assert response.status_code == 200
@@ -1110,10 +1110,10 @@ def test_get_draft_status_drops_non_object_espn_suggestion_json(client):
     # health, a separate key) must stay None so it isn't collateral damage of this test.
     mock_redis.get.side_effect = lambda key: "[1, 2, 3]" if key == "draft:L1:suggested" else None
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"), \
-         patch("src.api.draft.time.time", return_value=1005):
+         patch("src.services.draft_status_service.time.time", return_value=1005):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
     body = response.json()
@@ -1149,10 +1149,10 @@ def test_get_draft_status_drops_non_object_vorp_by_espn_id_json(client):
         "position_id": 2, "pro_team_id": 12, "timestamp": "2026-08-25T00:00:00Z",
     }) if key == "draft:L1:suggested" else None
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"), \
-         patch("src.api.draft.time.time", return_value=1005):
+         patch("src.services.draft_status_service.time.time", return_value=1005):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
     body = response.json()
@@ -1197,8 +1197,8 @@ def test_get_draft_status_omits_espn_suggestion_once_draft_is_complete(client):
         "position_id": 2, "pro_team_id": 12, "timestamp": "2026-08-25T00:00:00Z",
     }) if key == "draft:L1:suggested" else None
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Succeeded"):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
@@ -1215,8 +1215,8 @@ def test_get_draft_status_degraded_when_job_not_active(client):
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener(None):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
@@ -1237,10 +1237,10 @@ def test_get_draft_status_returns_200_degraded_when_db_unavailable(client):
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {"recommended_player_id": "p2", "last_processed_pick_at": "1000"}
 
-    with patch("src.api.draft.get_db_cursor", _broken_cursor), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", _broken_cursor), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"), \
-         patch("src.api.draft.time.time", return_value=1005):
+         patch("src.services.draft_status_service.time.time", return_value=1005):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
     assert response.status_code == 200
@@ -1261,8 +1261,8 @@ def test_get_draft_status_returns_200_degraded_when_redis_unavailable(client):
     mock_cursor.fetchall.return_value = []
     mock_cursor.fetchone.return_value = None
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", side_effect=Exception("redis unreachable")), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", side_effect=Exception("redis unreachable")), \
          _listener("Active"):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
@@ -1279,10 +1279,10 @@ def test_get_draft_status_degraded_when_listener_stale_while_active(client):
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {"last_processed_pick_at": "1000"}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"), \
-         patch("src.api.draft.time.time", return_value=2000):
+         patch("src.services.draft_status_service.time.time", return_value=2000):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
     assert response.status_code == 200
@@ -1322,8 +1322,8 @@ def test_get_draft_status_complete_is_healthy_not_degraded(client):
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {"listener_state": "Complete"}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Succeeded"):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
@@ -1346,8 +1346,8 @@ def test_get_draft_status_listener_state_stays_complete_once_the_job_is_gone(cli
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {"listener_state": "Complete"}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener(None):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
@@ -1362,8 +1362,8 @@ def test_get_draft_status_waiting_before_the_first_pick(client):
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
@@ -1381,8 +1381,8 @@ def test_get_draft_status_includes_connector_health_when_present(client):
     mock_redis.hgetall.return_value = {}
     mock_redis.get.return_value = json.dumps(health_snapshot)
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
@@ -1406,10 +1406,10 @@ def test_get_draft_status_connector_health_is_none_when_key_missing(client):
     mock_redis.hgetall.return_value = {"last_processed_pick_at": "1000"}
     mock_redis.get.return_value = None
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"), \
-         patch("src.api.draft.time.time", return_value=1005):
+         patch("src.services.draft_status_service.time.time", return_value=1005):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
     assert response.status_code == 200
@@ -1427,8 +1427,8 @@ def test_get_draft_status_connector_health_is_none_when_malformed(client):
     mock_redis.hgetall.return_value = {}
     mock_redis.get.return_value = "not-json"
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
          _listener("Active"):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
@@ -1447,11 +1447,11 @@ def test_get_draft_status_connector_health_failure_does_not_affect_pipeline_heal
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {"last_processed_pick_at": "1000"}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
-         patch("src.api.draft._connector_health", side_effect=Exception("boom")), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
+         patch("src.services.draft_state_service.connector_health", side_effect=Exception("boom")), \
          _listener("Active"), \
-         patch("src.api.draft.time.time", return_value=1005):
+         patch("src.services.draft_status_service.time.time", return_value=1005):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
     assert response.status_code == 200
@@ -1465,7 +1465,7 @@ def test_get_draft_status_connector_health_failure_does_not_affect_pipeline_heal
 # ---------------------------------------------------------------------------
 def test_pause_draft_with_explicit_pick_number(client):
     mock_redis = MagicMock()
-    with patch("src.api.draft._redis_client", return_value=mock_redis):
+    with patch("src.services.draft_state_service._redis_client", return_value=mock_redis):
         response = client.post("/v1/draft/pause", json={"league_id": "L1", "pick_number": 5})
 
     assert response.status_code == 200
@@ -1476,7 +1476,7 @@ def test_pause_draft_with_explicit_pick_number(client):
 def test_pause_draft_resolves_pick_number_from_board(client):
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {"pick_number": "9"}
-    with patch("src.api.draft._redis_client", return_value=mock_redis):
+    with patch("src.services.draft_state_service._redis_client", return_value=mock_redis):
         response = client.post("/v1/draft/pause", json={"league_id": "L1"})
 
     assert response.status_code == 200
@@ -1487,7 +1487,7 @@ def test_pause_draft_resolves_pick_number_from_board(client):
 def test_pause_draft_no_board_and_no_pick_number(client):
     mock_redis = MagicMock()
     mock_redis.hgetall.return_value = {}
-    with patch("src.api.draft._redis_client", return_value=mock_redis):
+    with patch("src.services.draft_state_service._redis_client", return_value=mock_redis):
         response = client.post("/v1/draft/pause", json={"league_id": "L1"})
 
     assert response.status_code == 400
@@ -1502,10 +1502,10 @@ def test_resume_draft_deletes_pause_key_and_republishes(client):
     mock_cursor.fetchone.return_value = ("7", 2026, "practice")
     target = {"player_id": "p2", "name": "Best Back", "position": "RB", "vorp_score": 10.0, "team": "KC"}
 
-    with patch("src.api.draft._redis_client", return_value=mock_redis), \
-         patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft.compute_draft_recommendation", return_value=target) as mock_compute, \
-         patch("src.api.draft.publish_draft_target") as mock_publish:
+    with patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
+         patch("src.services.draft_control_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_control_service.compute_draft_recommendation", return_value=target) as mock_compute, \
+         patch("src.services.draft_control_service.publish_draft_target") as mock_publish:
         response = client.post("/v1/draft/resume", json={"league_id": "L1", "pick_number": 5})
 
     assert response.status_code == 200
@@ -1525,10 +1525,10 @@ def test_resume_draft_no_feasible_recommendation(client):
     mock_cursor = MagicMock()
     mock_cursor.fetchone.return_value = ("7", 2026, "practice")
 
-    with patch("src.api.draft._redis_client", return_value=mock_redis), \
-         patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft.compute_draft_recommendation", return_value=None), \
-         patch("src.api.draft.publish_draft_target") as mock_publish:
+    with patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
+         patch("src.services.draft_control_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_control_service.compute_draft_recommendation", return_value=None), \
+         patch("src.services.draft_control_service.publish_draft_target") as mock_publish:
         response = client.post("/v1/draft/resume", json={"league_id": "L1", "pick_number": 5})
 
     assert response.status_code == 200
@@ -1541,8 +1541,8 @@ def test_resume_draft_requires_config_stored_first(client):
     mock_cursor = MagicMock()
     mock_cursor.fetchone.return_value = None
 
-    with patch("src.api.draft._redis_client", return_value=mock_redis), \
-         patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)):
+    with patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
+         patch("src.services.draft_control_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)):
         response = client.post("/v1/draft/resume", json={"league_id": "L1", "pick_number": 5})
 
     assert response.status_code == 400
@@ -1554,7 +1554,7 @@ def test_resume_draft_requires_config_stored_first(client):
 def test_auto_publish_toggle_endpoint_disables_and_reenables(client):
     """#108/#109: disabling records disabled_by='manual' (the only path allowed to write
     that reason); re-enabling clears it back to null."""
-    with patch("src.api.draft._set_auto_publish_enabled") as mock_set:
+    with patch("src.services.draft_control_service._set_auto_publish_enabled") as mock_set:
         response = client.post("/v1/draft/auto-publish", json={"league_id": "L1", "enabled": False})
 
     assert response.status_code == 200
@@ -1562,7 +1562,7 @@ def test_auto_publish_toggle_endpoint_disables_and_reenables(client):
     assert body == {"status": "updated", "league_id": "L1", "auto_publish_enabled": False, "auto_publish_disabled_by": "manual"}
     mock_set.assert_called_once_with("L1", False, disabled_by="manual")
 
-    with patch("src.api.draft._set_auto_publish_enabled") as mock_set:
+    with patch("src.services.draft_control_service._set_auto_publish_enabled") as mock_set:
         response = client.post("/v1/draft/auto-publish", json={"league_id": "L1", "enabled": True})
 
     assert response.status_code == 200
@@ -1572,7 +1572,7 @@ def test_auto_publish_toggle_endpoint_disables_and_reenables(client):
 
 
 def test_auto_publish_toggle_endpoint_surfaces_db_failure(client):
-    with patch("src.api.draft._set_auto_publish_enabled", side_effect=Exception("connection refused")):
+    with patch("src.services.draft_control_service._set_auto_publish_enabled", side_effect=Exception("connection refused")):
         response = client.post("/v1/draft/auto-publish", json={"league_id": "L1", "enabled": False})
 
     assert response.status_code == 500
@@ -1601,7 +1601,7 @@ def test_stream_draft_status_emits_first_event_then_stops_on_disconnect():
     # Connected for the first iteration, disconnected from the second check onward.
     mock_request.is_disconnected = AsyncMock(side_effect=[False, True])
 
-    with patch("src.api.draft._build_status", return_value=payload), \
+    with patch("src.services.draft_status_service.build_status", return_value=payload), \
          patch("src.api.draft.asyncio.sleep", new_callable=AsyncMock):
         events = asyncio_module.run(_collect_events(mock_request, "L1", 2026, 10))
 
@@ -1620,7 +1620,7 @@ def test_stream_draft_status_skips_duplicate_payloads():
     mock_request = MagicMock()
     mock_request.is_disconnected = AsyncMock(side_effect=[False, False, True])
 
-    with patch("src.api.draft._build_status", return_value=payload), \
+    with patch("src.services.draft_status_service.build_status", return_value=payload), \
          patch("src.api.draft.asyncio.sleep", new_callable=AsyncMock):
         events = asyncio_module.run(_collect_events(mock_request, "L1", 2026, 10))
 
@@ -1639,7 +1639,7 @@ def test_stream_draft_status_carries_draft_state_through(client):
     mock_request = MagicMock()
     mock_request.is_disconnected = AsyncMock(side_effect=[False, True])
 
-    with patch("src.api.draft._build_status", return_value=payload), \
+    with patch("src.services.draft_status_service.build_status", return_value=payload), \
          patch("src.api.draft.asyncio.sleep", new_callable=AsyncMock):
         events = asyncio_module.run(_collect_events(mock_request, "L1", 2026, 10))
 
@@ -1657,11 +1657,11 @@ def test_start_practice_sync_job_rejects_non_https_url(client):
 
 def test_redis_client_delegates_to_the_shared_database_client():
     """Timeout-bounding itself is tested once, at the source, in test_database.py - this
-    only guards that draft.py's _redis_client hasn't drifted back to its own ad hoc
+    only guards that draft_state_service's _redis_client hasn't drifted back to its own ad hoc
     redis.Redis(...) call."""
-    from src.api.draft import _redis_client
+    from src.services.draft_state_service import _redis_client
 
-    with patch("src.api.draft.get_redis_client") as mock_get_client:
+    with patch("src.services.draft_state_service.get_redis_client") as mock_get_client:
         result = _redis_client()
 
     mock_get_client.assert_called_once_with()
@@ -1669,7 +1669,7 @@ def test_redis_client_delegates_to_the_shared_database_client():
 
 
 def test_practice_start_lock_renews_the_lease_while_the_start_is_running():
-    from src.api.draft import _practice_start_lock
+    from src.services.draft_practice_service import _practice_start_lock
 
     class _FakeEvent:
         def __init__(self):
@@ -1696,9 +1696,9 @@ def test_practice_start_lock_renews_the_lease_while_the_start_is_running():
 
     mock_redis = MagicMock()
     mock_redis.set.return_value = True
-    with patch("src.api.draft._redis_client", return_value=mock_redis), \
-         patch("src.api.draft.threading.Event", _FakeEvent), \
-         patch("src.api.draft.threading.Thread", _InlineThread):
+    with patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
+         patch("src.services.draft_practice_service.threading.Event", _FakeEvent), \
+         patch("src.services.draft_practice_service.threading.Thread", _InlineThread):
         with _practice_start_lock():
             pass
 
@@ -1711,13 +1711,13 @@ def test_practice_start_lock_renews_the_lease_while_the_start_is_running():
 def test_clear_league_draft_state_escapes_glob_metacharacters_in_the_league_id():
     """league_id is an arbitrary string from DraftConfigPayload. Unescaped, a value of `*`
     would scan draft:*:pause:* and delete every league's pause flags, a live draft's included."""
-    from src.api.draft import _clear_league_draft_state
+    from src.services.draft_state_service import clear_league_draft_state
 
     mock_redis = MagicMock()
     mock_redis.scan_iter.return_value = iter([])
 
-    with patch("src.api.draft._redis_client", return_value=mock_redis):
-        _clear_league_draft_state("*")
+    with patch("src.services.draft_state_service._redis_client", return_value=mock_redis):
+        clear_league_draft_state("*")
 
     assert mock_redis.scan_iter.call_args.kwargs["match"] == "draft:\\*:pause:*"
 
@@ -1742,7 +1742,7 @@ def _on_the_clock_cursor(slot_rows):
 
 
 def test_on_the_clock_team_id_computes_next_slot():
-    from src.api.draft import _on_the_clock_team_id
+    from src.services.draft_status_service import _on_the_clock_team_id
 
     cursor = _on_the_clock_cursor(slot_rows=[("a", 1), ("b", 2), ("c", 3)])
 
@@ -1751,7 +1751,7 @@ def test_on_the_clock_team_id_computes_next_slot():
 
 
 def test_on_the_clock_team_id_is_none_when_team_count_unknown():
-    from src.api.draft import _on_the_clock_team_id
+    from src.services.draft_status_service import _on_the_clock_team_id
 
     cursor = _on_the_clock_cursor(slot_rows=[("a", 1)])
 
@@ -1762,7 +1762,7 @@ def test_on_the_clock_team_id_is_none_when_team_count_unknown():
 
 def test_on_the_clock_team_id_is_none_without_a_slot_map():
     """Round 2+ before every team has made a round-1 pick - see compute_on_the_clock_team."""
-    from src.api.draft import _on_the_clock_team_id
+    from src.services.draft_status_service import _on_the_clock_team_id
 
     cursor = _on_the_clock_cursor(slot_rows=[])
 
@@ -1772,7 +1772,7 @@ def test_on_the_clock_team_id_is_none_without_a_slot_map():
 def test_on_the_clock_team_id_is_none_once_draft_is_complete():
     """#82: there is no pick after the last one - the old behavior kept computing a
     (meaningless) wrapped slot instead of recognizing the draft was over."""
-    from src.api.draft import _on_the_clock_team_id
+    from src.services.draft_status_service import _on_the_clock_team_id
 
     cursor = _on_the_clock_cursor(slot_rows=[("a", 1), ("b", 2), ("c", 3)])
 
@@ -1782,7 +1782,7 @@ def test_on_the_clock_team_id_is_none_once_draft_is_complete():
 
 
 def test_recent_picks_survive_a_null_internal_player_id(client):
-    from src.api.draft import DraftPickSummary
+    from src.schemas.draft import DraftPickSummary
 
     """K and D/ST never resolve to an internal id. The response model must allow that or
     FastAPI 500s on exactly the unnamed picks this is meant to surface."""
@@ -1814,11 +1814,11 @@ def test_get_draft_status_attaches_espn_ownership_to_picks_and_candidates(client
         seen.append((sorted(i for i in ids if i), season))
         return {"p2": espn}
 
-    with patch("src.api.draft.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
-         patch("src.api.draft._redis_client", return_value=mock_redis), \
-         patch("src.api.draft.load_espn_ownership", fake_loader), \
+    with patch("src.services.draft_status_service.get_db_cursor", lambda: _fake_db_cursor(mock_cursor)), \
+         patch("src.services.draft_state_service._redis_client", return_value=mock_redis), \
+         patch("src.services.draft_status_service.load_espn_ownership", fake_loader), \
          _listener("Active"), \
-         patch("src.api.draft.time.time", return_value=1005):
+         patch("src.services.draft_status_service.time.time", return_value=1005):
         response = client.get("/v1/draft/status", params={"league_id": "L1", "season": 2026})
 
     top = response.json()["recommendation"]["top_candidates"]
