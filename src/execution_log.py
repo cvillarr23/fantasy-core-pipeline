@@ -30,13 +30,16 @@ EXECUTION_LOG_COLUMNS = frozenset({
     "dry_run",
     "outcome_details",
 })
+# Wrapped in Json so a list or scalar is stored as JSON, not adapted to a Postgres ARRAY.
+JSONB_COLUMNS = frozenset({"counter_offer", "outcome_details"})
 
 
 def record_execution(transaction_type: str, bot_name: str, status: str, **extra_columns: Any) -> None:
     """Insert one ``execution_log`` row; never raises.
 
-    ``extra_columns`` must be names in ``EXECUTION_LOG_COLUMNS``. A ``dict`` value is stored
-    as JSONB. An unknown column drops the row (logged) rather than raising.
+    ``extra_columns`` must be names in ``EXECUTION_LOG_COLUMNS``. Values for the JSONB columns
+    are stored as JSON, whatever their type. An unknown column drops the row (logged) rather
+    than raising.
     """
     try:
         unknown = sorted(set(extra_columns) - EXECUTION_LOG_COLUMNS)
@@ -54,7 +57,7 @@ def record_execution(transaction_type: str, bot_name: str, status: str, **extra_
         }
         with get_db_connection() as conn:
             with conn.cursor() as cursor:
-                cursor.execute(_insert_statement(columns), [_adapt(value) for value in columns.values()])
+                cursor.execute(_insert_statement(columns), [_adapt(name, value) for name, value in columns.items()])
     except Exception as error:
         logger.error("Failed to record %s execution for %s: %s", transaction_type, bot_name, error)
 
@@ -66,5 +69,5 @@ def _insert_statement(columns: dict) -> sql.Composed:
     )
 
 
-def _adapt(value: Any) -> Any:
-    return Json(value) if isinstance(value, dict) else value
+def _adapt(name: str, value: Any) -> Any:
+    return Json(value) if name in JSONB_COLUMNS and value is not None else value
