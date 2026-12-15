@@ -1,7 +1,7 @@
 import os
-from typing import Literal
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, Field
+
+from src.schemas.dashboard import MoveRequest
 from src.services import league_dashboard as service
 
 dashboard_router = APIRouter()
@@ -37,15 +37,6 @@ def leaders(
     elif owner == "rostered":
         rows = [r for r in rows if r["owner"]]
     return {**data, "items": rows[offset : offset + limit], "total": len(rows)}
-
-
-class MoveRequest(BaseModel):
-    kind: Literal["waiver", "trade"]
-    season: int = Field(ge=2000, le=2100)
-    start_week: int = Field(ge=1, le=18)
-    end_week: int = Field(ge=1, le=18)
-    incoming_espn_ids: list[str] = Field(min_length=1, max_length=20)
-    outgoing_espn_ids: list[str] = Field(default_factory=list, max_length=20)
 
 
 @dashboard_router.post("/roster/move-preview")
