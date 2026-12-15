@@ -34,6 +34,7 @@ import requests
 from opentelemetry import context, trace
 
 from src.database import REDIS_CONNECT_TIMEOUT_SECONDS, REDIS_HOST, REDIS_PORT, get_db_connection
+from src.execution_log import record_execution
 from src.telemetry import configure_tracing
 from src.optimization.vorp_matrix import (
     VORP_POSITIONS,
@@ -937,19 +938,16 @@ def _is_retryable_publish_error(error: Exception) -> bool:
 
 
 def _record_publish_error(league_id: str, target: dict, error_message: str, season: Optional[int] = None) -> None:
-    try:
-        with get_db_connection() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    """
-                    INSERT INTO execution_log
-                        (transaction_type, bot_name, status, error_message, league_id, season, player_id, player_name)
-                    VALUES ('draft_target_publish', 'draft_matrix', 'failure', %s, %s, %s, %s, %s);
-                    """,
-                    (error_message, league_id, season, target.get("espn_id"), target.get("name")),
-                )
-    except Exception as error:
-        logger.error("Failed to record draft target publish error for league %s: %s", league_id, error)
+    record_execution(
+        "draft_target_publish",
+        "draft_matrix",
+        "failure",
+        error_message=error_message,
+        league_id=league_id,
+        season=season,
+        player_id=target.get("espn_id"),
+        player_name=target.get("name"),
+    )
 
 
 # Records a publish failure without asserting the consumer's health, and without stepping on

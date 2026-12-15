@@ -220,15 +220,15 @@ def test_record_serializes_details_and_survives_db_failure(caplog):
     conn = MagicMock()
     conn.__enter__.return_value = conn
     conn.cursor.return_value.__enter__.return_value = cursor
-    with patch.object(ras, "get_db_connection", return_value=conn):
+    with patch("src.execution_log.get_db_connection", return_value=conn):
         ras._record_execution(
             "partial_failure", 42, season=2026, outcome_details={"actions_accepted": 1}
         )
     sql, params = cursor.execute.call_args.args
-    assert "outcome_details" in sql
+    assert "outcome_details" in repr(sql)
     assert params[-1].adapted == {"actions_accepted": 1}
-    with patch.object(
-        ras, "get_db_connection", side_effect=RuntimeError("db down")
+    with patch(
+        "src.execution_log.get_db_connection", side_effect=RuntimeError("db down")
     ), caplog.at_level(logging.INFO):
         ras._record_execution("failure", 42, outcome_details={"reason": "exception"})
     assert "rumor_action_outcome" in caplog.text
