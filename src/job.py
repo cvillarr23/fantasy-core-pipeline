@@ -19,26 +19,45 @@ TRANSACTION_TYPE = "cron_job"
 
 
 def run_job(service_name: str, handler: Callable[[], Optional[int]]) -> int:
-    """Run ``handler`` and record its outcome; returns the process exit code.
+    """Run ``handler`` in a ``service_name`` span and record its outcome; returns the
+    process exit code.
 
-    A handler returns ``None``/``0`` for success or a non-zero exit code. An exception is
-    recorded as a failure and then re-raised, so the caller keeps the traceback and any
-    enclosing run scope still sees the failure.
+    A handler returns ``None``/``0`` for success or a non-zero exit code, or calls
+    ``sys.exit``, which is recorded the same way and then re-raised. An exception is recorded
+    as a failure and then re-raised, so the caller keeps the traceback and any enclosing run
+    scope still sees the failure. The row is written inside the span, so its ``trace_id``
+    links to the run's trace.
     """
-    configure_tracing(service_name)
+    tracer = configure_tracing(service_name)
     configure_trace_logging()
     started = time.monotonic()
-    try:
-        code = _exit_code(handler())
-    except Exception as error:
-        logger.exception("%s failed", service_name)
-        _record(service_name, "failure", started, str(error))
-        raise
+    with tracer.start_as_current_span(service_name):
+        try:
+            code = _exit_code(handler())
+        except SystemExit as exit_:
+            code = _system_exit_code(exit_)
+            _record_code(service_name, started, code)
+            raise
+        except Exception as error:
+            logger.exception("%s failed", service_name)
+            _record(service_name, "failure", started, str(error))
+            raise
+        _record_code(service_name, started, code)
+    return code
+
+
+def _record_code(service_name: str, started: float, code: int) -> None:
     if code:
         _record(service_name, "failure", started, f"exit code {code}")
     else:
         _record(service_name, "success", started)
-    return code
+
+
+def _system_exit_code(exit_: SystemExit) -> int:
+    # sys.exit("message") exits with status 1, like an uncaught error.
+    if exit_.code is None:
+        return 0
+    return exit_.code if isinstance(exit_.code, int) else 1
 
 
 def _exit_code(result: Optional[int]) -> int:
