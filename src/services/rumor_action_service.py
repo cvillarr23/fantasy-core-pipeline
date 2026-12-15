@@ -13,7 +13,6 @@ import json
 from collections import Counter
 from uuid import uuid4
 
-from psycopg2.extras import Json
 import logging
 import os
 import sys
@@ -22,6 +21,7 @@ import time
 from src.api.draft import _redis_client
 from src.backtesting import waiver_strategy
 from src.database import get_db_connection
+from src.execution_log import record_execution
 from src.ingestion import sync_league
 from src.services import run_log_service
 from src.services.rumor_action_checkpoint import (
@@ -817,27 +817,15 @@ def _record_execution(
             **(outcome_details or {}),
         ),
     )
-    try:
-        with get_db_connection() as conn:
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    """
-                    INSERT INTO execution_log
-                        (transaction_type, bot_name, status, duration_ms, error_message, season, outcome_details)
-                    VALUES ('rumor_action_trigger', 'rumor_action_service', %s, %s, %s, %s, %s);
-                    """,
-                    (
-                        status,
-                        duration_ms,
-                        error_message,
-                        season,
-                        Json(outcome_details or {}),
-                    ),
-                )
-    except Exception as error:
-        logger.error(
-            "Failed to record rumor_action_service execution outcome: %s", error
-        )
+    record_execution(
+        "rumor_action_trigger",
+        "rumor_action_service",
+        status,
+        duration_ms=duration_ms,
+        error_message=error_message,
+        season=season,
+        outcome_details=outcome_details or {},
+    )
 
 
 def main(argv=None):

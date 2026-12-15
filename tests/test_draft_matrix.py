@@ -543,16 +543,17 @@ def test_record_publish_error_writes_status_visible_execution_log_row():
     mock_conn = MagicMock()
     mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
 
-    with patch("src.optimization.draft_matrix.get_db_connection") as mock_get_conn:
+    with patch("src.execution_log.get_db_connection") as mock_get_conn:
         mock_get_conn.return_value.__enter__.return_value = mock_conn
         dm._record_publish_error("L1", _player("p1", "RB", 10.0, name="Some Back"), "HTTP 422", season=2026)
 
     query, params = mock_cursor.execute.call_args.args
-    assert "draft_target_publish" in query
-    assert "execution_log" in query
+    assert "execution_log" in repr(query)
     # season is recorded because a reactivated league keeps its league_id year over year;
     # without it /status opens next year's draft showing this year's failures.
-    assert params == ("HTTP 422", "L1", 2026, "e-1", "Some Back")
+    assert params == [
+        "draft_target_publish", "draft_matrix", "failure", "HTTP 422", "L1", 2026, "e-1", "Some Back",
+    ]
 
 
 # ---------------------------------------------------------------------------
