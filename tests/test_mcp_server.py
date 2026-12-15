@@ -182,7 +182,7 @@ def test_mcp_app_mounted_v1_routes_resolve_and_authenticated_handshake_succeeds(
     async def _fake_verify(self, token):
         return AccessToken(token=token, client_id="test-client", scopes=["mcp:tools"], subject="owner@example.com")
 
-    with patch("src.api.routes.get_db_cursor", lambda: _fake_db_cursor(MagicMock())):
+    with patch("src.services.health_service.get_db_cursor", lambda: _fake_db_cursor(MagicMock())):
         response = client.get("/v1/health")
     assert response.status_code in (200, 503)
 

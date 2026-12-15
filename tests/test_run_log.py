@@ -7,7 +7,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from src import trigger_client
-from src.api import routes
+from src.schemas import triggers
+from src.services import trigger_service
 from src.services import (
     activity_runner as runner,
     activity_service as activity,
@@ -210,7 +211,7 @@ def test_trigger_client_forwards_the_run_id(recorded):
 
 
 def test_accepted_action_is_linked_to_the_calling_run():
-    payload = routes.WaiverTriggerPayload(
+    payload = triggers.WaiverTriggerPayload(
         team_id="8", player_id="1", name="Player", team="KC"
     )
     with (
@@ -218,17 +219,17 @@ def test_accepted_action_is_linked_to_the_calling_run():
             activity, "create_action", side_effect=lambda q, b, proposed, **k: proposed
         ),
         patch.object(runner, "publish_one"),
-        patch.object(routes, "_record_bot_decision"),
+        patch.object(trigger_service, "record_bot_decision"),
         patch.object(run_log, "_insert_links") as links,
     ):
-        result = routes._accept_durable("waiver_actions", payload, run_id="caller")
+        result = trigger_service.accept_durable("waiver_actions", payload, run_id="caller")
     links.assert_called_once_with(
         "caller", "activity_action", [result["tracking_id"]], "output"
     )
 
 
 def test_duplicate_action_is_not_relinked():
-    payload = routes.WaiverTriggerPayload(
+    payload = triggers.WaiverTriggerPayload(
         team_id="8", player_id="1", name="Player", team="KC"
     )
     with (
@@ -236,7 +237,7 @@ def test_duplicate_action_is_not_relinked():
         patch.object(runner, "publish_one"),
         patch.object(run_log, "_insert_links") as links,
     ):
-        routes._accept_durable("waiver_actions", payload, run_id="caller")
+        trigger_service.accept_durable("waiver_actions", payload, run_id="caller")
     links.assert_not_called()
 
 

@@ -488,16 +488,16 @@ CREATE TABLE IF NOT EXISTS defense_position_strength (
 
 # One row per automated bot decision (CORE-17/#35): the *why*, not the *whether* -
 # execution_log already covers success/failure, this covers the justification (VORP
-# delta, matchup multiplier, etc.) that drove the action. Written by src/api/routes.py's
-# trigger_* handlers, since the reasoning only exists on the Python side that computes it
+# delta, matchup multiplier, etc.) that drove the action. Written by
+# src/services/bot_decision_service.py for the trigger and trade approval paths, since the reasoning only exists on the Python side that computes it
 # before publishing to the click bots - the bots themselves never see it.
 #
 # target_player_id/drop_player_id are deliberately NOT FKs to players.player_id: every
 # trigger endpoint (waiver, draft-pick, and since #187 lineup) receives ESPN ids, validated
-# by _reject_internal_player_id. Rows written before #187 hold raw internal
+# by reject_internal_player_id. Rows written before #187 hold raw internal
 # players.player_id (Sleeper-namespaced) for lineup_swap, so the column mixes namespaces
 # historically. A blind FK here risks silently matching the wrong player via the same
-# id-namespace collision _reject_internal_player_id's docstring warns about (ESPN 12483 is
+# id-namespace collision reject_internal_player_id's docstring warns about (ESPN 12483 is
 # Matthew Stafford, internal 12483 is Jack Bech). execution_log.player_id (added by
 # ADD_EXECUTION_LOG_DRAFT_CONTEXT_COLUMNS above) already sets this precedent. Lineup swaps
 # keep their internal ids in inputs (add_player_internal_id/drop_player_internal_id).

@@ -104,7 +104,7 @@ def test_edited_claim_and_audit_committed_before_the_run_starts(postgres):
 def test_failed_audit_rolls_back_edit_and_supersession(postgres):
     db, key, start_run = postgres
     with patch(
-        "src.api.routes._record_bot_decision", side_effect=RuntimeError("audit failed")
+        "src.services.trade_offer_service.record_bot_decision", side_effect=RuntimeError("audit failed")
     ):
         with pytest.raises(RuntimeError):
             service.approve_offer(key, "conor", "Edited pitch")

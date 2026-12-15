@@ -16119,7 +16119,7 @@
     },
     "/v1/trigger/waiver": {
       "post": {
-        "description": "Waiver-claim counterpart to /trigger/lineup: publishes a live waiver\nevaluation's recommended add/drop to the click-bot queue. Same asymmetric gateway shape\nas /trigger/lineup - HTTP in, durable AMQP message out. No deadline handling (no pick\nclock), but the same idempotency claim protocol, week-scoped: see\nWAIVER_TRIGGER_IDEMPOTENCY_TTL_SECONDS.",
+        "description": "Waiver-claim counterpart to /trigger/lineup: publishes a live waiver\nevaluation's recommended add/drop to the click-bot queue. Same asymmetric gateway shape\nas /trigger/lineup - HTTP in, durable AMQP message out. No deadline handling (no pick\nclock); the activity outbox dedupes a repeated idempotency_key for the waiver week.",
         "operationId": "trigger_waiver_claim_v1_trigger_waiver_post",
         "parameters": [
           {

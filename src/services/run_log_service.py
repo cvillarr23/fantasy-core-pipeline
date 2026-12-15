@@ -521,7 +521,7 @@ def dead_letter_depths():
     look at; the cluster doesn't scrape RabbitMQ metrics, so this is where it shows up.
     """
     import pika
-    from src.api.routes import AMQP_URL
+    from src.queue_contracts import AMQP_URL
 
     connection = None
     depths = []
